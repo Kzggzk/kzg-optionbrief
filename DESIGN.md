@@ -1,6 +1,6 @@
 # OptionBrief (KZG Option House · 期权简报) — Visual Design Constitution (`DESIGN.md`)
 
-> **Version**: `v1.00` (Initial Visual Constitution)  
+> **Version**: `v1.10` (WCAG AA Verified Release Constitution)  
 > **Reference Source**: `https://optionbrief.com/` (Live Web Capture `2026-12-18`, Light ZH / Dark EN / Flow / Intraday / Rotation / Exported Daily Sheet PNG)  
 > **Target Platforms**: iOS 17+ (iPhone 375pt–430pt), iPadOS 17+ (iPad Air / iPad Pro 13" Regular Split Grid), WidgetKit  
 > **Aesthetic Archetype**: **Institutional Financial Monograph** — Bloomberg terminal precision fused with classic financial print typography, warm archival paper in Light Mode, and calibrated obsidian velvet in Dark Mode.
@@ -12,7 +12,7 @@
 ### Mood & Character
 OptionBrief is an options-flow monograph and intraday microstructure workbench curated by **KZG Option House (口罩哥 · 期权简报)**. Unlike generic retail trading apps saturated with neon greens, pure `#000000` voids, and candy gradients, OptionBrief communicates authority through:
 
-- **Archival Warmth vs. Tailored Obsidian**: Warm museum-ivory paper (`#F6F3EC`) in Light Mode anchored by a deep obsidian editorial masthead (`#131820`) and crisp white paper sheets (`#FFFFFF`); calibrated deep slate-obsidian velvet (`#0C0F15`) in Dark Mode with layered graphite cards (`#131822` → `#1B2230`) and warm ivory ink (`#F4F0E8`).
+- **Archival Warmth vs. Tailored Obsidian**: Warm museum-ivory paper (`#F6F3EC`) in Light Mode anchored by a floating rounded-14pt obsidian editorial masthead (`#131820`) below an adaptive status bar and crisp white paper sheets (`#FFFFFF`); calibrated deep slate-obsidian velvet (`#0C0F15`) in Dark Mode with layered graphite cards (`#131822` → `#1B2230`) and warm ivory ink (`#F4F0E8`).
 - **Signature 3pt Left-Edge Accent Bars**: Every analytical card communicates structural polarity through a subtle 3pt vertical left accent rail — Burnished Gold for primary focus/editorial telemetry, Terracotta for bullish call-chase/volume heat, Slate Cobalt for bearish put-defense/hedge/cooling, and Emerald exclusively for positive session-over-session growth deltas.
 - **High-Contrast Dark Terminal Inlays**: Even in Light Mode, two specialized zones intentionally invert to deep obsidian ink (`#131820`): (1) the top Masthead & Session Tape Editorial Hero card, and (2) the high-density `OPTIONS FLOW TAPE` panel so champagne-gold premium notionals (`$3.7B`, `$3.0B`, `$2.1B`) pop instantaneously during rapid tape reading.
 
@@ -25,7 +25,7 @@ OptionBrief is an options-flow monograph and intraday microstructure workbench c
 
 ## 2. Color Palette & Functional Roles
 
-### 2.1 Editorial Warm Ivory (Light Mode — Default Editorial Monograph)
+### 2.1 Editorial Warm Ivory (Light Mode — Default Editorial Monograph, WCAG AA Calibrated)
 
 | Token Name | SwiftUI Property | Exact Hex | Functional Role |
 | :--- | :--- | :--- | :--- |
@@ -33,23 +33,23 @@ OptionBrief is an options-flow monograph and intraday microstructure workbench c
 | **Monograph Paper** | `card` | `#FFFFFF` | Primary elevated card & sheet background |
 | **Soft Parchment** | `surfaceElevated` | `#EFECE3` | Secondary tile surface, segmented rail, timeline well |
 | **Sandstone Wash** | `surfaceSubtle` | `#E7E2D6` | Inactive pill fills, table header strip, timeline track |
-| **Editorial Masthead Ink** | `mastheadBackground` | `#131820` | Top KZG Option House bar & Session Tape inverted hero |
+| **Editorial Masthead Ink** | `mastheadBackground` | `#131820` | Floating rounded-14pt KZG Option House bar & Session Tape inverted hero |
 | **Flow Terminal Obsidian** | `terminalSurface` | `#11161F` | High-contrast Options Flow Tape dark inlay |
 | **Deep Charcoal Ink** | `inkPrimary` | `#131820` | Primary headlines, ticker symbols, tabular KPIs |
 | **Graphite Secondary** | `inkSecondary` | `#4E5563` | Subtitles, metric descriptors, secondary table columns |
-| **Muted Slate Ink** | `inkMuted` | `#7A818F` | Micro captions, timestamps, unit suffixes, rank denominators |
-| **Antique Burnished Gold** | `accentGold` | `#B68834` | Single primary brand accent: selected lens border, timeline thumb, active row outline, export CTA |
-| **Soft Ochre Gold** | `accentGoldSoft` | `#9A7128` | Pressed/high-contrast gold text on paper surfaces (WCAG AA) |
-| **Gold Button Ink** | `accentGoldInk` | `#131820` | High-contrast ink atop solid gold CTAs |
-| **Terracotta Heat** | `bullishTerracotta` | `#C95232` | Bullish flow rail, call-chase CP extreme, hot volume vs 20D, upper-right warming quadrant |
+| **Muted Slate Ink** | `inkMuted` | `#636A78` | Micro captions, timestamps, unit suffixes, rank denominators (tuned from `#7A818F` for `>= 4.60:1` AA across all surfaces) |
+| **Antique Burnished Gold** | `accentGold` | `#A97C29` | Single primary brand accent: selected lens border, timeline thumb, active row outline, export CTA (tuned from `#B68834` for `>= 3.38:1` on Ivory canvas & `4.75:1` with `accentGoldInk`) |
+| **Soft Ochre Gold** | `accentGoldSoft` | `#8A631D` | High-contrast gold text & badge ink on paper surfaces (`5.41:1` on card, `4.88:1` on canvas) |
+| **Gold Button Ink** | `accentGoldInk` | `#131820` | High-contrast ink atop solid gold CTAs (`4.75:1`) |
+| **Terracotta Heat** | `bullishTerracotta` | `#B84526` | Bullish flow rail, call-chase CP extreme, hot volume vs 20D, upper-right warming quadrant (tuned from `#C95232` for `5.36:1` on card & `4.97:1` on blush tint) |
 | **Blush Paper Tint** | `bullishTint` | `#FCF5F2` | Subtle background wash for Bullish Flow leaderboard & hot cards |
 | **Slate Cobalt Hedge** | `bearishCobalt` | `#3B638C` | Bearish flow rail, put-defense CP, index/ETF hedge lane, intraday volume bars, heatmap cold-to-deep ramp |
 | **Ice Slate Tint** | `bearishTint` | `#F3F6FA` | Subtle background wash for Bearish Flow leaderboard & cooling cards |
-| **Botanical Emerald** | `positiveEmerald` | `#2E7D5B` | Positive session-over-session volume/delta badge (`+17.2%`) |
+| **Botanical Emerald** | `positiveEmerald` | `#267553` | Positive session-over-session volume/delta badge (`+17.2%`; tuned from `#2E7D5B` for `5.60:1` on card & `4.73:1` in badges) |
 | **Paper Hairline** | `hairline` | `#131820` @ `10%` | Standard 1px card border and table horizontal rules |
 | **Strong Hairline** | `hairlineStrong` | `#131820` @ `18%` | Focused input borders, matrix pill outlines, badge strokes |
 
-### 2.2 Calibrated Obsidian Velvet (Dark Mode — Night Trading Desk)
+### 2.2 Calibrated Obsidian Velvet (Dark Mode — Night Trading Desk, WCAG AA Calibrated)
 
 | Token Name | SwiftUI Property | Exact Hex | Functional Role |
 | :--- | :--- | :--- | :--- |
@@ -57,19 +57,19 @@ OptionBrief is an options-flow monograph and intraday microstructure workbench c
 | **Elevated Slate Card** | `card` | `#131822` | Primary dark card container & sheet surface |
 | **Deep Graphite Surface 2** | `surfaceElevated` | `#1B2230` | Nested micro-tiles, interactive pills, active chip wells |
 | **Muted Steel Well** | `surfaceSubtle` | `#232C3D` | Timeline histogram backdrop, table column headers |
-| **Masthead Obsidian** | `mastheadBackground` | `#0E121A` | Top bar separated by champagne gold hairline |
+| **Masthead Obsidian** | `mastheadBackground` | `#0E121A` | Floating rounded-14pt bar separated by champagne gold hairline |
 | **Flow Terminal Surface** | `terminalSurface` | `#0F141D` | Options Flow Tape surface with warm champagne notional figures |
 | **Warm Ivory Ink** | `inkPrimary` | `#F4F0E8` | Primary headlines, ticker symbols, tabular KPIs |
 | **Cool Pewter Ink** | `inkSecondary` | `#9CA4B2` | Metric subtitles, comparative labels, axis ticks |
-| **Muted Ash Ink** | `inkMuted` | `#697282` | Captions, denominator counts (`#7 / 576`), timestamps |
-| **Champagne Gold** | `accentGold` | `#D8A84E` | Single primary brand accent: selected lens border, timeline thumb, flow notionals, active symbol focus |
-| **Burnished Brass** | `accentGoldSoft` | `#B88B3A` | Subtle gold hairlines and muted badges |
-| **Gold Button Ink** | `accentGoldInk` | `#0C0F15` | Dark obsidian ink on champagne gold or ivory primary buttons |
-| **Warm Terracotta** | `bullishTerracotta` | `#E06B47` | Bullish flow rail, hot intraday buckets (`+63%`), call chase, warming quadrant |
+| **Muted Ash Ink** | `inkMuted` | `#858E9E` | Captions, denominator counts (`#7 / 576`), timestamps (tuned from `#697282` for `5.38:1` on card & `4.83:1` on surface 2) |
+| **Champagne Gold** | `accentGold` | `#D8A84E` | Single primary brand accent: selected lens border, timeline thumb, flow notionals, active symbol focus (`8.15:1` on card) |
+| **Burnished Brass** | `accentGoldSoft` | `#B88B3A` | Subtle gold hairlines and muted badges (`5.75:1` on card) |
+| **Gold Button Ink** | `accentGoldInk` | `#0C0F15` | Dark obsidian ink on champagne gold or ivory primary buttons (`8.80:1`) |
+| **Warm Terracotta** | `bullishTerracotta` | `#E3724E` | Bullish flow rail, hot intraday buckets (`+63%`), call chase, warming quadrant (tuned from `#E06B47` for `5.74:1` on card & `4.66:1` in badges) |
 | **Ember Wash** | `bullishTint` | `#261816` | Subtle tinted backing for bullish flow panel & hot intraday cells |
-| **Cool Cobalt** | `bearishCobalt` | `#5B8FC4` | Bearish flow rail, put defense (`HYG CP 0.17`), index/ETF hedge lane, cooling quadrant |
+| **Cool Cobalt** | `bearishCobalt` | `#679BD0` | Bearish flow rail, put defense (`HYG CP 0.17`), index/ETF hedge lane, cooling quadrant (tuned from `#5B8FC4` for `6.07:1` on card & `4.76:1` in badges) |
 | **Abyssal Cobalt Wash** | `bearishTint` | `#141E2B` | Subtle tinted backing for bearish flow panel & defensive tiles |
-| **Calibrated Jade** | `positiveEmerald` | `#3FB07E` | Positive delta readouts (`vs prev +17.2%`) |
+| **Calibrated Jade** | `positiveEmerald` | `#3FB07E` | Positive delta readouts (`vs prev +17.2%`; `6.54:1` on card) |
 | **Specular Hairline** | `hairline` | `#F4F0E8` @ `9%` | Standard 1px card border and chart gridlines |
 | **Strong Hairline** | `hairlineStrong` | `#F4F0E8` @ `16%` | Active pill strokes, matrix buttons, control outlines |
 
@@ -77,7 +77,7 @@ OptionBrief is an options-flow monograph and intraday microstructure workbench c
 Exported `US Options Minute Sheet` PNG/PDF artifacts ALWAYS render in calibrated light monograph mode regardless of active UI dark/light mode:
 - **Sheet Paper**: `#FFFFFF`, **Header Rule**: `#E6E2D8`, **Text**: `#131820` / `#555C68`
 - **Intraday Distribution Bars**: `#3B638C` (Slate Cobalt)
-- **Intraday Top-15 Heatmap & CP Ratio Ramp**: 6-step archival slate-blue progression from `#EDF2F7` (low) → `#CBD8E6` → `#9DB7D0` → `#6E95B8` → `#45709A` → `#254D75` (peak intensity, white text `#FFFFFF`).
+- **Intraday Top-15 Heatmap & CP Ratio Ramp**: 6-step archival slate-blue progression from `#EDF2F7` (low) → `#D5E1EC` → `#B2C8DC` → `#84A6C5` → `#48749D` (white text `5.01:1` AA) → `#264F77` (peak intensity, white text `#FFFFFF` `8.51:1` AAA).
 
 ---
 
@@ -188,5 +188,58 @@ Three disciplined font families with strict functional separation and Dynamic Ty
 3. **NO Fake-Tech Eyebrows**: Never write `SYS // 01`, `DATA // LIVE`, or `TERMINAL // 2026`. Use real institutional titles (`SESSION TAPE`, `576-SESSION RANK`, `CROSS-LANE HEDGE SPLIT`).
 4. **NO Emojis in Navigation or Chrome**: Never use 🚀, 🔥, 📊, 💎 in tabs, headers, badges, or metrics. Use crisp SF Symbols (`.medium` weight) and geometric editorial hairlines.
 5. **NO Unformatted / Jittery Numbers**: Never render financial figures without `.monospacedDigit()` or safe `isFinite` guards.
-6. **NO Crash-Prone UIKit/SwiftUI Hacks**: Strictly banned — `import CoreHaptics`, `UITabBar.appearance()`, `.safeAreaInset` inside nested scroll views causing layout recursion, force unwraps (`!`), `try!`, `as!`, or `Dictionary(uniqueKeysWithValues:)` on untrusted arrays.
+6. **NO Crash-Prone UIKit/SwiftUI Hacks**: Strictly banned — `import CoreHaptics`, `import Charts`, `UIScreen.main`, `UITabBar.appearance()`, `.safeAreaInset` inside nested scroll views causing layout recursion, force unwraps (`!`), `try!`, `as!`, or `Dictionary(uniqueKeysWithValues:)` on untrusted arrays.
 7. **NO Generic Marketing Copy**: Never include filler phrases like "Seamless", "Elevate", "Unleash", or "Scroll to explore". Every string must carry quantitative or operational meaning.
+
+---
+
+## 8. Red-Team WCAG AA Contrast & `v1.10` Release Verification
+
+All 66 foreground/surface token pairs across `OptionPalette.ivoryLight` and `OptionPalette.obsidianDark` in `Sources/DesignSystem/OptionBriefTheme.swift` are programmatically audited on every run of `scripts/verify_project.py` using the W3C WCAG 2.1 relative-luminance formula (`L = 0.2126 R + 0.7152 G + 0.0722 B`, `CR = (L1 + 0.05) / (L2 + 0.05)`).
+
+### 8.1 Verified WCAG AA Contrast Ratio Table (`v1.09` Calibration → `v1.10` Release)
+
+| Foreground Token | Surface Token | Ivory Light Hex Pair | Ivory Light Ratio | Obsidian Dark Hex Pair | Obsidian Dark Ratio | Gate |
+| :--- | :--- | :--- | :---: | :--- | :---: | :---: |
+| `inkPrimary` | `card` | `#131820` / `#FFFFFF` | **17.81 : 1** | `#F4F0E8` / `#131822` | **15.64 : 1** | AAA |
+| `inkPrimary` | `canvas` | `#131820` / `#F6F3EC` | **16.07 : 1** | `#F4F0E8` / `#0C0F15` | **16.88 : 1** | AAA |
+| `inkPrimary` | `surfaceElevated` | `#131820` / `#EFECE3` | **15.08 : 1** | `#F4F0E8` / `#1B2230` | **14.02 : 1** | AAA |
+| `inkSecondary` | `card` | `#4E5563` / `#FFFFFF` | **7.49 : 1** | `#9CA4B2` / `#131822` | **7.08 : 1** | AAA |
+| `inkSecondary` | `canvas` | `#4E5563` / `#F6F3EC` | **6.76 : 1** | `#9CA4B2` / `#0C0F15` | **7.64 : 1** | AA+ |
+| `inkSecondary` | `surfaceElevated` | `#4E5563` / `#EFECE3` | **6.34 : 1** | `#9CA4B2` / `#1B2230` | **6.35 : 1** | AA+ |
+| `inkMuted` *(tuned)* | `card` | `#636A78` / `#FFFFFF` | **5.44 : 1** | `#858E9E` / `#131822` | **5.38 : 1** | AA |
+| `inkMuted` *(tuned)* | `canvas` | `#636A78` / `#F6F3EC` | **4.91 : 1** | `#858E9E` / `#0C0F15` | **5.81 : 1** | AA |
+| `inkMuted` *(tuned)* | `surfaceElevated` | `#636A78` / `#EFECE3` | **4.60 : 1** | `#858E9E` / `#1B2230` | **4.83 : 1** | AA |
+| `accentGoldSoft` *(tuned)* | `card` | `#8A631D` / `#FFFFFF` | **5.41 : 1** | `#B88B3A` / `#131822` | **5.75 : 1** | AA |
+| `accentGoldSoft` *(tuned)* | `canvas` | `#8A631D` / `#F6F3EC` | **4.88 : 1** | `#B88B3A` / `#0C0F15` | **6.20 : 1** | AA |
+| `accentGoldInk` | `accentGold` *(tuned)* | `#131820` / `#A97C29` | **4.75 : 1** | `#0C0F15` / `#D8A84E` | **8.80 : 1** | AA / AAA |
+| `accentGold` *(tuned)* | `card` (large/UI) | `#A97C29` / `#FFFFFF` | **3.75 : 1** | `#D8A84E` / `#131822` | **8.15 : 1** | UI / AAA |
+| `accentGold` *(tuned)* | `canvas` (large/UI) | `#A97C29` / `#F6F3EC` | **3.38 : 1** | `#D8A84E` / `#0C0F15` | **8.80 : 1** | UI / AAA |
+| `accentGold` *(tuned)* | `mastheadBackground` | `#A97C29` / `#131820` | **4.75 : 1** | `#D8A84E` / `#0E121A` | **8.60 : 1** | AA / AAA |
+| `accentGold` *(tuned)* | `terminalSurface` | `#A97C29` / `#11161F` | **4.84 : 1** | `#D8A84E` / `#0F141D` | **8.46 : 1** | AA / AAA |
+| `mastheadForeground` | `mastheadBackground` | `#F4F0E8` / `#131820` | **15.67 : 1** | `#F4F0E8` / `#0E121A` | **16.49 : 1** | AAA |
+| `mastheadMuted` *(tuned)* | `mastheadBackground` | `#9CA4B2` / `#131820` | **7.10 : 1** | `#949DAE` / `#0E121A` | **6.87 : 1** | AA+ |
+| `terminalInk` | `terminalSurface` | `#F4F0E8` / `#11161F` | **15.95 : 1** | `#F4F0E8` / `#0F141D` | **16.23 : 1** | AAA |
+| `terminalMuted` | `terminalSurface` | `#8E97A8` / `#11161F` | **6.17 : 1** | `#8E97A8` / `#0F141D` | **6.28 : 1** | AA+ |
+| `bullishTerracotta` *(tuned)* | `card` / `bullishTint` | `#B84526` / `#FFFFFF` (`#FCF5F2`) | **5.36 : 1** (`4.97 : 1`) | `#E3724E` / `#131822` (`#261816`) | **5.74 : 1** (`5.54 : 1`) | AA |
+| `bearishCobalt` *(tuned)* | `card` / `bearishTint` | `#3B638C` / `#FFFFFF` (`#F3F6FA`) | **6.27 : 1** (`5.78 : 1`) | `#679BD0` / `#131822` (`#141E2B`) | **6.07 : 1** (`5.74 : 1`) | AA |
+| `positiveEmerald` *(tuned)* | `card` | `#267553` / `#FFFFFF` | **5.60 : 1** | `#3FB07E` / `#131822` | **6.54 : 1** | AA |
+| `negativeCrimson` | `card` | `#B83B32` / `#FFFFFF` | **5.66 : 1** | `#DF5C52` / `#131822` | **4.90 : 1** | AA |
+
+> **Calibration Notes (`v1.09`)**:
+> - `inkMuted` deepened in Light (`#7A818F` → `#636A78`, lifting `card` ratio `3.91:1 → 5.44:1` & `surfaceElevated` `3.31:1 → 4.60:1`) and lifted in Dark (`#697282` → `#858E9E`, lifting `card` ratio `3.66:1 → 5.38:1` & `surfaceElevated` `3.28:1 → 4.83:1`).
+> - `accentGold` (`#B68834` → `#A97C29`) & `accentGoldSoft` (`#9A7128` → `#8A631D`) calibrated in Ivory Light so gold accents clear `3.38:1` on Ivory canvas (`>= 3.0:1`), gold text clears `5.41:1` on paper (`>= 4.5:1`), and `accentGoldInk` on gold buttons clears `4.75:1`.
+> - `bullishTerracotta` (`#C95232` → `#B84526` Light, `#E06B47` → `#E3724E` Dark), `bearishCobalt` (`#5B8FC4` → `#679BD0` Dark), `positiveEmerald` (`#2E7D5B` → `#267553` Light), and `EditorialBadge` dark tint alpha (`0.16`) calibrated so every tinted badge also clears `>= 4.59:1` AA.
+> - Printable `HeatColorScale.sheetRampHex` step 4 deepened (`#527DA6` → `#48749D`) so `#FFFFFF` text clears `5.01:1` AA across all 6 heatmap tiers.
+
+### 8.2 Red-Team Static, Security & Release Hardening Checklist (`scripts/verify_project.py`)
+
+| Gate | Scope | Automated Enforcement Status |
+| :--- | :--- | :---: |
+| Deprecated / Crash-Prone APIs | Zero `UIScreen.main`, `CoreHaptics`, `import Charts`, `UITabBar.appearance()`, `.safeAreaInset`, `NavigationView`, `Dictionary(uniqueKeysWithValues:)`, force unwraps (`!`/`try!`/`as!`) | **PASS (0 hits)** |
+| Unfinished Markers | Zero `TODO:` / `FIXME:` / comment stubs across `Sources/`, `Shared/`, `Widget/` | **PASS (0 hits)** |
+| Widget Target Isolation | `OptionBriefWidget` zero references to `Sources/`-only types & forbidden imports | **PASS (0 violations)** |
+| App Store Icon Compliance | `AppIcon-1024.png` exact `1024×1024`, 8-bit opaque RGB (`color_type=2`), zero `tRNS` alpha | **PASS** |
+| Backend Proxy Hygiene | `BackendProxy/optionbrief_proxy.py` `py_compile` PASS, zero hardcoded tokens, env-sourced `MASSIVE_API_KEY` | **PASS** |
+| Versioning & Privacy | Clean semantic `MARKETING_VERSION` (`1.10`), positive integer `CURRENT_PROJECT_VERSION` (`11`), `PrivacyInfo.xcprivacy` strictly `CA92.1` | **PASS** |
+| WCAG AA Contrast Gate | 66 pairs across `ivoryLight` & `obsidianDark`, minimum body/semantic ratio `4.60:1 >= 4.50:1` | **PASS** |

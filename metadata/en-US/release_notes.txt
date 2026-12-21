@@ -1,9 +1,11 @@
-OptionBrief 1.00 — Inaugural Release (KZG Option House):
+OptionBrief 1.10 — Inaugural Launch Edition (KZG Option House):
 
 Welcome to OptionBrief, an editorial US options microstructure and daily brief workstation for iPhone and iPad Pro.
 
-• Six Complete Analytical Lenses: Explore Overview & Session Tape, Daily Sheet Report (Index Top 3, ETF Top 10, Single-Stock Top 25), Flow Tape & 15-Strategy Filter Matrix, 576-Session Cross-Day Trends, 13-Slot Intraday Heatmap & Risk Radar, and 4-Quadrant Symbol Rotation.
-• Symbol Workbench & Payoff Lab: Open any ticker for 60-day sparklines, intraday cadence breakdowns, Black-Scholes Greeks & multi-leg payoff modeling, 1v1 Symbol Duel, custom watchlist desks, private local notes, and local threshold rules.
-• iPad Pro Dual-Pane & Monograph Exports: Adaptive widescreen workspace for iPad Pro plus archival PNG Daily Sheet and multi-page vector PDF exports in English and Simplified Chinese.
-• Home & Lock Screen Widgets: Native WidgetKit snapshots across Small, Medium, Large, and Lock Screen families with deep-link navigation.
-• Offline-First with Optional Live Massive.com Chains: Full 576-session historical baseline works immediately offline without sign-in; optionally add a Keychain-secured Massive.com API key for real-time option chain snapshots and Greeks.
+• Six Complete Analytical Lenses: Explore Overview & Session Tape (with vs Prior / vs 20D Avg delta compare), Daily Sheet Report (Index Top 3, ETF Top 10, Single-Stock Top 25 + live Watchlist Desk telemetry), Options Flow Tape (with Flow Intelligence strip, 1-tap Institutional Block/Sweep/0DTE/LEAP presets & 15-strategy matrix), Cross-Day 576-Session Trends (3-lens Vol+Prem 20D MA / CP Drift / Stock Share switcher), 13-Slot Intraday Heatmap (with Cumulative % pace curve & 0–100 Risk Radar), and 4-Quadrant Symbol Rotation (with 3-session velocity trails, lane centroids & 1×/2× zoom).
+• Market-Maker Option Chain Surface & Payoff Scenario Lab: Inspect Max Pain, Call/Put OI Walls, Dealer Net GEX, Gamma Flip, ATM IV, and 25Δ Skew in a 3-mode interactive surface canvas, then model multi-leg Black-Scholes payoffs with live IV Shift (-30% to +40%) and Days Elapsed (T+N decay) sliders.
+• Watchlist Desks 2.0, Surface Duel & Trading Journal: Track aggregate desk volume, premium, weighted C/P ratio, warming breadth, and top movers; compare two tickers side by side across intraday cadence and Market-Maker Surface metrics in 1v1 Symbol Duel; and export bilingual Markdown trading journals with your private local notes.
+• Export Studio 2.0 & iPad Pro 13" Workstation: Render archival Daily Sheet PNGs, 3-page vector PDF monographs, and 1080×1350 Obsidian-Gold Single-Symbol Share Cards with custom analyst notes. On iPad Pro, use the 4-tab Dual-Pane Inspector (Summary, Chain Surface, Mini Payoff, inline Notes) with full hardware keyboard shortcuts (⌘1–⌘6, ⌘K, ⌘E, ⌘[/], ⌘0, ⌘L, ⌘T).
+• WidgetKit 2.0 & Offline-First Privacy: Glance at Pulse Widgets (with Warm/Cool Breadth & Risk Radar), Top 3 Options Flow Widgets, and Lock Screen widgets with instant optionbrief:// deep links. All 576 sessions work immediately offline with zero login or tracking; optionally store your own Massive.com API key in the encrypted iOS Keychain for live option chains.
+
+For informational and educational options microstructure research only; not investment advice.

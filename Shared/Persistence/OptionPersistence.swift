@@ -189,48 +189,37 @@ public enum OptionSnapshotCache: Sendable {
             wrotePrimary = writeAtomically(data: data, to: targetURL)
         }
 
+        var wroteShared = false
         if syncWidgetContainer,
            directory == nil,
-           let sharedDir = widgetContainerBox.directoryURL {
-            let sharedFile = sharedDir
-                .appendingPathComponent(cacheFolderName, isDirectory: true)
-                .appendingPathComponent(snapshotFileName, isDirectory: false)
-            _ = writeAtomically(data: data, to: sharedFile)
+           let sharedFile = sharedWidgetSnapshotURL() {
+            wroteShared = writeAtomically(data: data, to: sharedFile)
         }
 
-        return wrotePrimary
+        return wrotePrimary || wroteShared
     }
 
-    /// Explicit single-shot cached write for WidgetKit timeline refresh.
+    /// Explicit single-shot atomic sanitized write for WidgetKit timeline refresh.
+    /// Zero polling and zero IPC storms; App Group mirror is touched only once when explicitly opted in via Info.plist.
     @discardableResult
-    public static func writeWidgetSnapshot(_ snapshot: OptionUniverseSnapshot) -> Bool {
-        save(snapshot, to: nil, syncWidgetContainer: true)
+    public static func writeWidgetSnapshot(
+        _ snapshot: OptionUniverseSnapshot,
+        to directory: URL? = nil
+    ) -> Bool {
+        save(snapshot, to: directory, syncWidgetContainer: directory == nil)
     }
 
     /// Read-only cache loader (zero launch-time disk writes).
     public static func loadCached(from directory: URL? = nil) -> OptionUniverseSnapshot? {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-
         if let targetURL = snapshotFileURL(in: directory),
-           FileManager.default.fileExists(atPath: targetURL.path),
-           let data = try? Data(contentsOf: targetURL),
-           let decoded = try? decoder.decode(OptionUniverseSnapshot.self, from: data),
-           decoded.allRankedRows.isEmpty == false {
-            return sanitize(decoded)
+           let decoded = loadDecodedSnapshot(at: targetURL) {
+            return decoded
         }
 
         if directory == nil,
-           let sharedDir = widgetContainerBox.directoryURL {
-            let sharedFile = sharedDir
-                .appendingPathComponent(cacheFolderName, isDirectory: true)
-                .appendingPathComponent(snapshotFileName, isDirectory: false)
-            if FileManager.default.fileExists(atPath: sharedFile.path),
-               let data = try? Data(contentsOf: sharedFile),
-               let decoded = try? decoder.decode(OptionUniverseSnapshot.self, from: data),
-               decoded.allRankedRows.isEmpty == false {
-                return sanitize(decoded)
-            }
+           let sharedFile = sharedWidgetSnapshotURL(),
+           let decoded = loadDecodedSnapshot(at: sharedFile) {
+            return decoded
         }
 
         return nil
@@ -244,9 +233,40 @@ public enum OptionSnapshotCache: Sendable {
         return EmbeddedOptionBaseline.defaultSnapshot()
     }
 
+    /// Read-only WidgetKit snapshot loader (strictly zero writes on cold read).
+    /// Prefers the freshest valid sanitized snapshot across the opted-in App Group container and local Caches,
+    /// falling back safely to the embedded 2026-12-18 baseline when cold.
+    public static func loadLatestWidgetSnapshot(from directory: URL? = nil) -> OptionUniverseSnapshot {
+        if let directory {
+            if let targetURL = snapshotFileURL(in: directory),
+               let decoded = loadDecodedSnapshot(at: targetURL) {
+                return decoded
+            }
+            return EmbeddedOptionBaseline.defaultSnapshot()
+        }
+
+        let sharedSnapshot = sharedWidgetSnapshotURL().flatMap { loadDecodedSnapshot(at: $0) }
+        let localSnapshot = snapshotFileURL(in: nil).flatMap { loadDecodedSnapshot(at: $0) }
+
+        if let shared = sharedSnapshot, let local = localSnapshot {
+            return shared.generatedAt >= local.generatedAt ? shared : local
+        }
+        if let shared = sharedSnapshot {
+            return shared
+        }
+        if let local = localSnapshot {
+            return local
+        }
+        return EmbeddedOptionBaseline.defaultSnapshot()
+    }
+
     public static func clearCache(in directory: URL? = nil) {
         if let targetURL = snapshotFileURL(in: directory) {
             try? FileManager.default.removeItem(at: targetURL)
+        }
+        if directory == nil,
+           let sharedFile = sharedWidgetSnapshotURL() {
+            try? FileManager.default.removeItem(at: sharedFile)
         }
     }
 
@@ -394,6 +414,29 @@ public enum OptionSnapshotCache: Sendable {
         return cachesDir
             .appendingPathComponent(cacheFolderName, isDirectory: true)
             .appendingPathComponent(snapshotFileName, isDirectory: false)
+    }
+
+    private static func sharedWidgetSnapshotURL() -> URL? {
+        guard let sharedDir = widgetContainerBox.directoryURL else {
+            return nil
+        }
+        return sharedDir
+            .appendingPathComponent(cacheFolderName, isDirectory: true)
+            .appendingPathComponent(snapshotFileName, isDirectory: false)
+    }
+
+    private static func loadDecodedSnapshot(at fileURL: URL) -> OptionUniverseSnapshot? {
+        guard FileManager.default.fileExists(atPath: fileURL.path),
+              let data = try? Data(contentsOf: fileURL) else {
+            return nil
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let decoded = try? decoder.decode(OptionUniverseSnapshot.self, from: data),
+              decoded.allRankedRows.isEmpty == false else {
+            return nil
+        }
+        return sanitize(decoded)
     }
 
     private static func writeAtomically(data: Data, to fileURL: URL) -> Bool {

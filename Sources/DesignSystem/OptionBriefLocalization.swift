@@ -381,6 +381,7 @@ public enum L10n: Sendable {
         public static func formatPDF(_ lang: AppLanguage) -> String { t("矢量排版 PDF", "Archival Vector PDF", lang) }
         public static func shareSheet(_ lang: AppLanguage) -> String { t("分享 / 保存图片", "Share / Save Image", lang) }
         public static func copyDigest(_ lang: AppLanguage) -> String { t("复制文字简报", "Copy Text Digest", lang) }
+        public static func copyJournalMarkdown(_ lang: AppLanguage) -> String { t("复制交易笔记 MD", "Copy Journal MD", lang) }
         public static func exportLanguage(_ lang: AppLanguage) -> String { t("导出语言", "Export Language", lang) }
         public static func exportedSuccess(_ lang: AppLanguage) -> String { t("日报已生成，可直接分享或保存", "Daily sheet ready to share or save", lang) }
     }
@@ -394,6 +395,8 @@ public enum L10n: Sendable {
         public static func pulseWidgetDesc(_ lang: AppLanguage) -> String { t("查看 13 时段量能柱状分布与异动标的。", "Inspect the 13-slot intraday distribution and warming leaders.", lang) }
         public static func lockScreenName(_ lang: AppLanguage) -> String { t("CP 情绪表盘", "CP Regime Gauge", lang) }
         public static func lockScreenDesc(_ lang: AppLanguage) -> String { t("锁屏直显当日美股期权 Call/Put 比与量能温度。", "Lock Screen readout for US options Call/Put ratio and volume heat.", lang) }
+        public static func flowWidgetName(_ lang: AppLanguage) -> String { t("期权资金流快报", "OptionBrief · Flow Tape", lang) }
+        public static func flowWidgetDesc(_ lang: AppLanguage) -> String { t("桌面直显当日 Top 3 机构期权资金流与权利金规模。", "Home Screen readout for top 3 institutional options flow prints and notional.", lang) }
     }
 
     // MARK: Changelog
@@ -405,6 +408,13 @@ public enum L10n: Sendable {
             t(
                 "完整复刻并升级 KZG Option House 六大视图（总览 / 日报 / 资金流 / 跨日 / 日内 / 轮动），内置 576 个交易日历史基线、双主题（象牙纸 / 黑曜绒）与中英双语。",
                 "Complete native launch of all 6 KZG Option House lenses (Overview, Report, Flow, Cross-day, Intraday, Rotation) with 576-session embedded baseline, Warm Ivory / Obsidian Dark themes, and ZH/EN localization.",
+                lang
+            )
+        }
+        public static func v110Summary(_ lang: AppLanguage) -> String {
+            t(
+                "v1.10 首发正式版：涵盖做市商期权曲面（OI 墙 / 净 GEX / IV 微笑）、IV/DTE 盈亏实验室、1080×1350 标的分享卡、WidgetKit 2.0 资金流小组件、WCAG AA 对比度校准与全链路红队安全验证。",
+                "Inaugural v1.10 release: Market-Maker Option Chain Surface (OI Walls / Net GEX / IV Smile), Payoff IV/DTE scenario sliders, 1080x1350 Symbol Share Cards, WidgetKit 2.0 Flow widget, WCAG AA contrast calibration, and full red-team verification.",
                 lang
             )
         }

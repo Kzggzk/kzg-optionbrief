@@ -8,6 +8,7 @@ import WidgetKit
 struct OptionBriefWidgetBundle: WidgetBundle {
     var body: some Widget {
         OptionBriefPulseWidget()
+        OptionBriefFlowWidget()
         OptionBriefLockWidget()
     }
 }
@@ -22,8 +23,24 @@ struct OptionBriefPulseWidget: Widget {
             OptionBriefPulseWidgetView(entry: entry)
         }
         .configurationDisplayName("OptionBrief Pulse")
-        .description("KZG Option House daily volume, premium notional, C/P ratio, intraday 13-slot rhythm, and top active symbols.")
+        .description("KZG Option House daily volume, premium notional, C/P ratio, breadth, risk radar, intraday 13-slot rhythm, and top active symbols.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .contentMarginsDisabled()
+    }
+}
+
+// MARK: - Home Screen Options Flow Widget (.systemSmall, .systemMedium)
+
+struct OptionBriefFlowWidget: Widget {
+    let kind: String = "com.kzg.optionbrief.widget.flow"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: OptionBriefTimelineProvider()) { entry in
+            OptionBriefFlowWidgetView(entry: entry)
+        }
+        .configurationDisplayName("OptionBrief Flow")
+        .description("Today's Top 3 institutional US options flow prints with bull/bear rail, strategy tag, expiry pill, and champagne-gold notional.")
+        .supportedFamilies([.systemSmall, .systemMedium])
         .contentMarginsDisabled()
     }
 }
@@ -71,6 +88,25 @@ struct WidgetSymbolSummary: Hashable, Sendable, Identifiable {
     let topContractSide: OptionContractSide
 }
 
+struct WidgetFlowPreview: Hashable, Sendable, Identifiable {
+    let id: String
+    let symbol: String
+    let time: String
+    let strategyText: String
+    let strategyTagLabel: String
+    let premiumMillions: Double
+    let isBullish: Bool
+    let expiryLabel: String
+
+    var formattedPremium: String {
+        OptionAnalyticsEngine.safeFormatPremium(millions: premiumMillions)
+    }
+
+    var directionBadge: String {
+        isBullish ? "BULL" : "BEAR"
+    }
+}
+
 struct OptionBriefWidgetPayload: Hashable, Sendable {
     let dateISO: String
     let isLiveSource: Bool
@@ -88,8 +124,13 @@ struct OptionBriefWidgetPayload: Hashable, Sendable {
     let topCallTiltCP: Double
     let premiumAnchorSymbol: String
     let premiumAnchorMillions: Double
+    let warmingCount: Int
+    let coolingCount: Int
+    let breadthPct: Double
+    let riskRadarScore: Int
     let intradayBuckets: [WidgetIntradayBar]
     let topSymbols: [WidgetSymbolSummary]
+    let topFlows: [WidgetFlowPreview]
 
     // MARK: - Formatted Display Strings (Always Finite & Monospaced-Ready)
 
@@ -128,6 +169,23 @@ struct OptionBriefWidgetPayload: Hashable, Sendable {
 
     var formattedPremiumAnchor: String {
         "\(premiumAnchorSymbol) \(OptionAnalyticsEngine.safeFormatPremium(millions: premiumAnchorMillions))"
+    }
+
+    var formattedBreadthCompact: String {
+        let warm = max(0, warmingCount)
+        let cool = max(0, coolingCount)
+        let pct = min(100, max(0, OptionAnalyticsEngine.safeInt(breadthPct)))
+        return "\(warm)W / \(cool)C · \(pct)%"
+    }
+
+    var formattedRiskRadar: String {
+        let clampedScore = min(100, max(0, riskRadarScore))
+        return "Risk \(clampedScore)"
+    }
+
+    var normalizedBreadthFraction: Double {
+        let safe = OptionAnalyticsEngine.clamped(breadthPct, min: 0.0, max: 100.0, fallback: 50.0)
+        return safe / 100.0
     }
 
     var dominantLaneCompactTitle: String {
@@ -229,6 +287,42 @@ struct OptionBriefWidgetPayload: Hashable, Sendable {
             )
         }
 
+        let rotation = OptionAnalyticsEngine.rotationAnalytics(rows: snapshot.allRankedRows)
+        let radar = OptionAnalyticsEngine.intradayRiskRadar(
+            buckets: snapshot.intradayBuckets,
+            top15: snapshot.intradayHeatmapTop15
+        )
+
+        let sortedFlows = snapshot.flowEntries.sorted { lhs, rhs in
+            let lp = max(0.0, OptionAnalyticsEngine.finite(lhs.premiumMillions))
+            let rp = max(0.0, OptionAnalyticsEngine.finite(rhs.premiumMillions))
+            if abs(lp - rp) > 1e-6 { return lp > rp }
+            if lhs.time != rhs.time { return lhs.time < rhs.time }
+            return lhs.symbol < rhs.symbol
+        }
+
+        var seenFlowSymbols = Set<String>()
+        var top3Flows: [WidgetFlowPreview] = []
+        top3Flows.reserveCapacity(3)
+        for flow in sortedFlows {
+            let cleanSym = flow.symbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            guard cleanSym.isEmpty == false, seenFlowSymbols.insert(cleanSym).inserted else { continue }
+            let cleanStrategy = flow.strategyText.trimmingCharacters(in: .whitespacesAndNewlines)
+            top3Flows.append(
+                WidgetFlowPreview(
+                    id: flow.id.isEmpty ? "\(cleanSym)-\(flow.time)-\(top3Flows.count)" : flow.id,
+                    symbol: cleanSym,
+                    time: flow.time.isEmpty ? "09:30" : flow.time,
+                    strategyText: cleanStrategy.isEmpty ? flow.strategyTag.titleEN : cleanStrategy,
+                    strategyTagLabel: flow.strategyTag.titleEN,
+                    premiumMillions: max(0.0, OptionAnalyticsEngine.finite(flow.premiumMillions)),
+                    isBullish: flow.isBullish,
+                    expiryLabel: flow.expiryBucket.titleEN
+                )
+            )
+            if top3Flows.count >= 3 { break }
+        }
+
         let dominant = snapshot.dominantLane
         let callTiltRow = snapshot.cpExtremeRow
         let premAnchorRow = snapshot.premiumAnchorRow
@@ -250,8 +344,13 @@ struct OptionBriefWidgetPayload: Hashable, Sendable {
             topCallTiltCP: OptionAnalyticsEngine.clamped(callTiltRow?.cpRatio ?? 17.14, min: 0.01, max: 99.9, fallback: 17.14),
             premiumAnchorSymbol: premAnchorRow?.symbol ?? "QQQ",
             premiumAnchorMillions: max(0.0, OptionAnalyticsEngine.finite(premAnchorRow?.premiumMillions ?? 3_700.0, fallback: 3_700.0)),
+            warmingCount: max(0, rotation.warmCount),
+            coolingCount: max(0, rotation.coolCount),
+            breadthPct: OptionAnalyticsEngine.clamped(rotation.breadthPct, min: 0.0, max: 100.0, fallback: 84.2),
+            riskRadarScore: min(100, max(0, radar.riskScore)),
             intradayBuckets: compactBuckets,
-            topSymbols: top5Rows
+            topSymbols: top5Rows,
+            topFlows: top3Flows
         )
     }
 
@@ -274,6 +373,10 @@ struct OptionBriefWidgetPayload: Hashable, Sendable {
         topCallTiltCP: 17.14,
         premiumAnchorSymbol: "QQQ",
         premiumAnchorMillions: 3_700.0,
+        warmingCount: 32,
+        coolingCount: 6,
+        breadthPct: 84.2,
+        riskRadarScore: 66,
         intradayBuckets: [
             WidgetIntradayBar(slot: "09:30", volumeTenK: 1_049.1, avg20DVolumeTenK: 896.7, deltaVs20DPct: 17.0, isHot: true, isCool: false),
             WidgetIntradayBar(slot: "10:00", volumeTenK: 846.2, avg20DVolumeTenK: 699.3, deltaVs20DPct: 21.0, isHot: true, isCool: false),
@@ -295,6 +398,38 @@ struct OptionBriefWidgetPayload: Hashable, Sendable {
             WidgetSymbolSummary(rank: 3, symbol: "NVDA", volumeTenK: 670.4, premiumMillions: 2_100.0, cpRatio: 2.34, topContract: "1218.C.140", topContractSide: .call),
             WidgetSymbolSummary(rank: 4, symbol: "MU", volumeTenK: 246.7, premiumMillions: 3_000.0, cpRatio: 1.84, topContract: "1218.C.800", topContractSide: .call),
             WidgetSymbolSummary(rank: 5, symbol: "TSLA", volumeTenK: 238.2, premiumMillions: 1_950.0, cpRatio: 1.50, topContract: "1218.C.390", topContractSide: .call)
+        ],
+        topFlows: [
+            WidgetFlowPreview(
+                id: "flow-06",
+                symbol: "QQQ",
+                time: "09:48",
+                strategyText: "Sell 1218.C.532 Collar",
+                strategyTagLabel: "Bear Put",
+                premiumMillions: 3_700.0,
+                isBullish: false,
+                expiryLabel: "1W"
+            ),
+            WidgetFlowPreview(
+                id: "flow-01",
+                symbol: "SPY",
+                time: "09:30",
+                strategyText: "Buy 1218.C.727 Hedge",
+                strategyTagLabel: "Long Put",
+                premiumMillions: 3_000.0,
+                isBullish: false,
+                expiryLabel: "0DTE"
+            ),
+            WidgetFlowPreview(
+                id: "flow-10",
+                symbol: "MU",
+                time: "10:29",
+                strategyText: "Sell 1218.P.780 Cash Put",
+                strategyTagLabel: "Cash Put",
+                premiumMillions: 3_000.0,
+                isBullish: true,
+                expiryLabel: "0DTE"
+            )
         ]
     )
 }
@@ -313,7 +448,7 @@ struct OptionBriefTimelineProvider: TimelineProvider, Sendable {
         completion: @escaping (OptionBriefWidgetEntry) -> Void
     ) {
         let now = Date()
-        let snapshot = OptionSnapshotCache.loadInitialSnapshot()
+        let snapshot = OptionSnapshotCache.loadLatestWidgetSnapshot()
         let payload = OptionBriefWidgetPayload.from(snapshot: snapshot)
         completion(OptionBriefWidgetEntry(date: now, payload: payload))
     }
@@ -323,7 +458,7 @@ struct OptionBriefTimelineProvider: TimelineProvider, Sendable {
         completion: @escaping (Timeline<OptionBriefWidgetEntry>) -> Void
     ) {
         let now = Date()
-        let snapshot = OptionSnapshotCache.loadInitialSnapshot()
+        let snapshot = OptionSnapshotCache.loadLatestWidgetSnapshot()
         let payload = OptionBriefWidgetPayload.from(snapshot: snapshot)
         let entry = OptionBriefWidgetEntry(date: now, payload: payload)
         let nextRefresh = Calendar.current.date(byAdding: .minute, value: 15, to: now)
@@ -337,6 +472,8 @@ struct OptionBriefTimelineProvider: TimelineProvider, Sendable {
 private enum WidgetDeepLinks {
     static let overviewURL: URL? = URL(string: "optionbrief://lens/overview")
     static let intradayURL: URL? = URL(string: "optionbrief://lens/intraday")
+    static let flowURL: URL? = URL(string: "optionbrief://lens/flow")
+    static let rotationURL: URL? = URL(string: "optionbrief://lens/rotation")
 
     static func symbolURL(for symbol: String) -> URL? {
         let clean = symbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -389,6 +526,7 @@ private struct WidgetPalette: Sendable {
     let cobalt: Color
     let cobaltTint: Color
     let emerald: Color
+    let emeraldTint: Color
     let hairline: Color
     let hairlineStrong: Color
 
@@ -403,14 +541,15 @@ private struct WidgetPalette: Sendable {
         mastheadMuted: Color(widgetHex: 0x9CA4B2),
         inkPrimary: Color(widgetHex: 0x131820),
         inkSecondary: Color(widgetHex: 0x4E5563),
-        inkMuted: Color(widgetHex: 0x7A818F),
+        inkMuted: Color(widgetHex: 0x636A78),
         antiqueGold: Color(widgetHex: 0xD8A84E),
-        goldText: Color(widgetHex: 0x9A7128),
-        terracotta: Color(widgetHex: 0xC95232),
+        goldText: Color(widgetHex: 0x8A631D),
+        terracotta: Color(widgetHex: 0xB84526),
         terracottaTint: Color(widgetHex: 0xFCF5F2),
         cobalt: Color(widgetHex: 0x3B638C),
         cobaltTint: Color(widgetHex: 0xF3F6FA),
-        emerald: Color(widgetHex: 0x2E7D5B),
+        emerald: Color(widgetHex: 0x267553),
+        emeraldTint: Color(widgetHex: 0xEFF8F3),
         hairline: Color(widgetHex: 0x131820, alpha: 0.10),
         hairlineStrong: Color(widgetHex: 0x131820, alpha: 0.18)
     )
@@ -423,17 +562,18 @@ private struct WidgetPalette: Sendable {
         surfaceSubtle: Color(widgetHex: 0x232C3D),
         masthead: Color(widgetHex: 0x0E121A),
         mastheadInk: Color(widgetHex: 0xF4F0E8),
-        mastheadMuted: Color(widgetHex: 0x9CA4B2),
+        mastheadMuted: Color(widgetHex: 0x949DAE),
         inkPrimary: Color(widgetHex: 0xF4F0E8),
         inkSecondary: Color(widgetHex: 0x9CA4B2),
-        inkMuted: Color(widgetHex: 0x697282),
+        inkMuted: Color(widgetHex: 0x858E9E),
         antiqueGold: Color(widgetHex: 0xD8A84E),
         goldText: Color(widgetHex: 0xD8A84E),
-        terracotta: Color(widgetHex: 0xE06B47),
+        terracotta: Color(widgetHex: 0xE3724E),
         terracottaTint: Color(widgetHex: 0x261816),
-        cobalt: Color(widgetHex: 0x5B8FC4),
+        cobalt: Color(widgetHex: 0x679BD0),
         cobaltTint: Color(widgetHex: 0x141E2B),
         emerald: Color(widgetHex: 0x3FB07E),
+        emeraldTint: Color(widgetHex: 0x12261E),
         hairline: Color(widgetHex: 0xF4F0E8, alpha: 0.09),
         hairlineStrong: Color(widgetHex: 0xF4F0E8, alpha: 0.16)
     )
@@ -458,6 +598,32 @@ private struct WidgetPalette: Sendable {
         if ratio >= 1.50 { return terracotta.opacity(0.32) }
         if ratio <= 0.95 { return cobalt.opacity(0.32) }
         return hairlineStrong
+    }
+
+    func riskForeground(for score: Int) -> Color {
+        if score >= 65 { return terracotta }
+        if score >= 40 { return goldText }
+        return emerald
+    }
+
+    func riskFill(for score: Int) -> Color {
+        if score >= 65 { return terracottaTint }
+        if score >= 40 { return surfaceElevated }
+        return emeraldTint
+    }
+
+    func riskStroke(for score: Int) -> Color {
+        if score >= 65 { return terracotta.opacity(0.34) }
+        if score >= 40 { return antiqueGold.opacity(0.45) }
+        return emerald.opacity(0.34)
+    }
+
+    func flowAccent(isBullish: Bool) -> Color {
+        isBullish ? terracotta : cobalt
+    }
+
+    func flowFill(isBullish: Bool) -> Color {
+        isBullish ? terracottaTint : cobaltTint
     }
 
     func laneAccent(for lane: OptionAssetLane) -> Color {
@@ -521,7 +687,7 @@ struct OptionBriefPulseWidgetView: View {
 
     private var accessibilitySummary: String {
         let p = entry.payload
-        return "KZG OptionBrief \(p.dateISO). Total volume \(p.formattedTotalVolume), premium \(p.formattedTotalPremium), call put ratio \(p.formattedOverallCP), dominant lane \(p.dominantLaneCompactTitle)."
+        return "KZG OptionBrief \(p.dateISO). Total volume \(p.formattedTotalVolume), premium \(p.formattedTotalPremium), call put ratio \(p.formattedOverallCP), breadth \(p.formattedBreadthCompact), intraday \(p.formattedRiskRadar), dominant lane \(p.dominantLaneCompactTitle)."
     }
 }
 
@@ -645,7 +811,7 @@ private struct WidgetSmallPulseView: View {
     }
 }
 
-// MARK: - .systemMedium Layout
+// MARK: - .systemMedium Layout (Pulse + Breadth + Risk Radar + 13-Slot Canvas)
 
 private struct WidgetMediumPulseView: View {
     let payload: OptionBriefWidgetPayload
@@ -659,9 +825,9 @@ private struct WidgetMediumPulseView: View {
                 .frame(width: 3)
                 .widgetAccentable()
 
-            HStack(alignment: .top, spacing: 11) {
+            HStack(alignment: .top, spacing: 10) {
                 // Left Column: Masthead + Session KPIs
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 5.5) {
                     HStack(alignment: .center, spacing: 6) {
                         WidgetKZGMark(
                             size: 20,
@@ -707,7 +873,7 @@ private struct WidgetMediumPulseView: View {
                         }
 
                         Text(payload.formattedTotalVolume)
-                            .font(.system(size: 19.5, weight: .bold, design: .monospaced))
+                            .font(.system(size: 19, weight: .bold, design: .monospaced))
                             .monospacedDigit()
                             .foregroundStyle(palette.inkPrimary)
                             .lineLimit(1)
@@ -716,9 +882,9 @@ private struct WidgetMediumPulseView: View {
                     }
 
                     // Premium & CP Badge
-                    HStack(alignment: .center, spacing: 6) {
+                    HStack(alignment: .center, spacing: 5) {
                         Text(payload.formattedTotalPremium)
-                            .font(.system(size: 13.5, weight: .bold, design: .monospaced))
+                            .font(.system(size: 13, weight: .bold, design: .monospaced))
                             .monospacedDigit()
                             .foregroundStyle(palette.goldText)
                             .lineLimit(1)
@@ -749,27 +915,28 @@ private struct WidgetMediumPulseView: View {
                     .frame(width: 1)
                     .padding(.vertical, 2)
 
-                // Right Column: 13-Bucket Mini Intraday Canvas + Call Tilt & Premium Anchor
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                // Right Column: Risk Radar + 13-Bucket Intraday Canvas + Warm/Cool Breadth
+                VStack(alignment: .leading, spacing: 4.5) {
+                    HStack(alignment: .center, spacing: 4) {
                         Text("INTRADAY 13-SLOT")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .tracking(0.5)
+                            .font(.system(size: 8, weight: .semibold))
+                            .tracking(0.45)
                             .foregroundStyle(palette.inkMuted)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.8)
 
                         Spacer(minLength: 2)
 
-                        Text("Hot \(payload.peakShockSummaryLabel)")
-                            .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                            .monospacedDigit()
-                            .foregroundStyle(palette.terracotta)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                        WidgetRiskRadarBadge(
+                            score: payload.riskRadarScore,
+                            label: payload.formattedRiskRadar,
+                            palette: palette,
+                            isFullColor: isFullColor
+                        )
                     }
 
                     // Mini Intraday Canvas Silhouette Well
-                    VStack(spacing: 3) {
+                    VStack(spacing: 2.5) {
                         WidgetIntradayBarCanvas(
                             buckets: payload.intradayBuckets,
                             peakVolumeIndex: payload.peakVolumeBucketIndex,
@@ -777,7 +944,7 @@ private struct WidgetMediumPulseView: View {
                             palette: palette,
                             isFullColor: isFullColor
                         )
-                        .frame(maxWidth: .infinity, minHeight: 38, maxHeight: 54)
+                        .frame(maxWidth: .infinity, minHeight: 32, maxHeight: 44)
 
                         HStack {
                             Text("09:30")
@@ -786,55 +953,56 @@ private struct WidgetMediumPulseView: View {
                             Spacer()
                             Text("15:30")
                         }
-                        .font(.system(size: 8, weight: .medium, design: .monospaced))
+                        .font(.system(size: 7.5, weight: .medium, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(palette.inkMuted)
                     }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 5)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 4)
                     .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
                             .fill(isFullColor ? palette.card : Color.clear)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
                             .stroke(palette.hairline, lineWidth: 1)
+                    )
+
+                    // Warm/Cool Breadth Editorial Strip
+                    WidgetBreadthCompactCard(
+                        breadthText: payload.formattedBreadthCompact,
+                        warmFraction: payload.normalizedBreadthFraction,
+                        palette: palette,
+                        isFullColor: isFullColor
                     )
 
                     Spacer(minLength: 0)
 
-                    // Top Call Tilt & Premium Anchor Tiles
-                    HStack(spacing: 6) {
-                        WidgetAccentCalloutTile(
-                            eyebrow: "CALL TILT",
-                            value: payload.formattedTopCallTilt,
-                            accentColor: palette.terracotta,
-                            valueColor: palette.terracotta,
-                            fillColor: isFullColor ? palette.terracottaTint : Color.clear,
-                            palette: palette
-                        )
-
-                        WidgetAccentCalloutTile(
-                            eyebrow: "PREM ANCHOR",
-                            value: payload.formattedPremiumAnchor,
-                            accentColor: palette.antiqueGold,
-                            valueColor: palette.goldText,
-                            fillColor: isFullColor ? palette.card : Color.clear,
-                            palette: palette
-                        )
+                    // Compact Call Tilt & Hot Shock Footnote
+                    HStack(spacing: 4) {
+                        Text("Tilt \(payload.formattedTopCallTilt)")
+                            .foregroundStyle(palette.terracotta)
+                        Text("·")
+                            .foregroundStyle(palette.inkMuted)
+                        Text("Hot \(payload.peakShockSummaryLabel)")
+                            .foregroundStyle(palette.inkSecondary)
                     }
+                    .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.74)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
-// MARK: - .systemLarge Layout
+// MARK: - .systemLarge Layout (Pulse + Breadth & Risk Radar Ribbon + 13-Slot + Top 5)
 
 private struct WidgetLargePulseView: View {
     let payload: OptionBriefWidgetPayload
@@ -846,7 +1014,7 @@ private struct WidgetLargePulseView: View {
             // Editorial Dark Masthead Strip
             HStack(alignment: .center, spacing: 8) {
                 WidgetKZGMark(
-                    size: 24,
+                    size: 23,
                     onDarkMasthead: true,
                     palette: palette
                 )
@@ -888,7 +1056,7 @@ private struct WidgetLargePulseView: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 7)
+            .padding(.vertical, 6.5)
             .background(isFullColor ? palette.masthead : Color.clear)
 
             Rectangle()
@@ -897,7 +1065,7 @@ private struct WidgetLargePulseView: View {
                 .widgetAccentable()
 
             // Main Monograph Body
-            VStack(spacing: 6) {
+            VStack(spacing: 5) {
                 // Session KPI Strip (3 cards)
                 HStack(spacing: 6) {
                     WidgetLargeKPITile(
@@ -934,6 +1102,12 @@ private struct WidgetLargePulseView: View {
                     )
                 }
 
+                // Breadth & Intraday Risk Radar Dual-Tile Telemetry Ribbon
+                HStack(spacing: 6) {
+                    breadthLinkTile
+                    riskRadarLinkTile
+                }
+
                 // 13-Bucket Intraday Chart Card (Links to Intraday Lens)
                 intradayChartSection
 
@@ -953,7 +1127,7 @@ private struct WidgetLargePulseView: View {
                     .tracking(0.5)
                     .foregroundStyle(palette.inkMuted)
                     .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 3.5)
                     .background(isFullColor ? palette.surfaceElevated : Color.clear)
 
                     Rectangle()
@@ -988,11 +1162,85 @@ private struct WidgetLargePulseView: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 11)
-            .padding(.top, 7)
-            .padding(.bottom, 8)
+            .padding(.top, 6)
+            .padding(.bottom, 7)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private var breadthLinkTile: some View {
+        let content = WidgetBreadthCompactCard(
+            breadthText: payload.formattedBreadthCompact,
+            warmFraction: payload.normalizedBreadthFraction,
+            palette: palette,
+            isFullColor: isFullColor
+        )
+        if let destination = WidgetDeepLinks.rotationURL {
+            Link(destination: destination) {
+                content
+            }
+            .buttonStyle(.plain)
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder
+    private var riskRadarLinkTile: some View {
+        let content = HStack(spacing: 0) {
+            Rectangle()
+                .fill(palette.riskForeground(for: payload.riskRadarScore))
+                .frame(width: 2.5)
+                .widgetAccentable()
+
+            HStack(spacing: 5) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("RISK RADAR")
+                        .font(.system(size: 7.5, weight: .semibold))
+                        .tracking(0.45)
+                        .foregroundStyle(palette.inkMuted)
+                        .lineLimit(1)
+
+                    Text("Hot \(payload.peakShockSummaryLabel)")
+                        .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+
+                Spacer(minLength: 2)
+
+                WidgetRiskRadarBadge(
+                    score: payload.riskRadarScore,
+                    label: payload.formattedRiskRadar,
+                    palette: palette,
+                    isFullColor: isFullColor
+                )
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                .fill(isFullColor ? palette.card : Color.clear)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                .stroke(palette.hairline, lineWidth: 0.9)
+        )
+
+        if let destination = WidgetDeepLinks.intradayURL {
+            Link(destination: destination) {
+                content
+            }
+            .buttonStyle(.plain)
+        } else {
+            content
+        }
     }
 
     @ViewBuilder
@@ -1013,7 +1261,7 @@ private struct WidgetLargePulseView: View {
                 .fill(palette.cobalt)
                 .frame(width: 3)
 
-            VStack(alignment: .leading, spacing: 3.5) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("INTRADAY 13-SLOT VOLUME")
                         .font(.system(size: 8.5, weight: .semibold))
@@ -1038,7 +1286,7 @@ private struct WidgetLargePulseView: View {
                     palette: palette,
                     isFullColor: isFullColor
                 )
-                .frame(maxWidth: .infinity, minHeight: 30, maxHeight: 46)
+                .frame(maxWidth: .infinity, minHeight: 26, maxHeight: 38)
 
                 HStack {
                     Text("09:30")
@@ -1051,12 +1299,12 @@ private struct WidgetLargePulseView: View {
                     Spacer()
                     Text("15:30")
                 }
-                .font(.system(size: 8, weight: .medium, design: .monospaced))
+                .font(.system(size: 7.5, weight: .medium, design: .monospaced))
                 .monospacedDigit()
                 .foregroundStyle(palette.inkMuted)
             }
             .padding(.horizontal, 9)
-            .padding(.vertical, 5)
+            .padding(.vertical, 4.5)
         }
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -1066,6 +1314,508 @@ private struct WidgetLargePulseView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .stroke(palette.hairline, lineWidth: 1)
+        )
+    }
+}
+
+// MARK: - Home Screen Options Flow Widget View (.systemSmall & .systemMedium)
+
+struct OptionBriefFlowWidgetView: View {
+    @Environment(\.widgetFamily) private var family
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.widgetRenderingMode) private var renderingMode
+
+    let entry: OptionBriefWidgetEntry
+
+    private var palette: WidgetPalette {
+        WidgetPalette.resolved(for: colorScheme)
+    }
+
+    var body: some View {
+        Group {
+            switch family {
+            case .systemSmall:
+                WidgetSmallFlowView(
+                    payload: entry.payload,
+                    palette: palette,
+                    isFullColor: renderingMode == .fullColor
+                )
+            default:
+                WidgetMediumFlowView(
+                    payload: entry.payload,
+                    palette: palette,
+                    isFullColor: renderingMode == .fullColor
+                )
+            }
+        }
+        .containerBackground(for: .widget) {
+            palette.canvas
+        }
+        .widgetURL(WidgetDeepLinks.flowURL)
+        .accessibilityElement(children: family == .systemMedium ? .contain : .combine)
+        .accessibilityLabel(accessibilitySummary)
+    }
+
+    private var accessibilitySummary: String {
+        let p = entry.payload
+        let summaryPrints = p.topFlows.prefix(3).map { flow in
+            "\(flow.symbol) \(flow.directionBadge) \(flow.strategyTagLabel) \(flow.expiryLabel) \(flow.formattedPremium)"
+        }.joined(separator: ", ")
+        if summaryPrints.isEmpty {
+            return "OptionBrief Flow \(p.dateISO)."
+        }
+        return "OptionBrief Flow \(p.dateISO). Top prints: \(summaryPrints)."
+    }
+}
+
+private struct WidgetSmallFlowView: View {
+    let payload: OptionBriefWidgetPayload
+    let palette: WidgetPalette
+    let isFullColor: Bool
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Rectangle()
+                .fill(palette.antiqueGold)
+                .frame(width: 3)
+                .widgetAccentable()
+
+            VStack(alignment: .leading, spacing: 4.5) {
+                HStack(alignment: .center, spacing: 5) {
+                    WidgetKZGMark(
+                        size: 18,
+                        onDarkMasthead: palette.isDark,
+                        palette: palette
+                    )
+
+                    Text("TOP FLOW")
+                        .font(.system(size: 9, weight: .bold, design: .serif))
+                        .tracking(0.45)
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 2)
+
+                    Text(payload.shortDateLabel)
+                        .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.inkMuted)
+                        .lineLimit(1)
+                }
+
+                Rectangle()
+                    .fill(palette.hairline)
+                    .frame(height: 1)
+
+                if payload.topFlows.isEmpty {
+                    Spacer(minLength: 4)
+                    Text("No active flow prints")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(palette.inkMuted)
+                    Spacer(minLength: 4)
+                } else {
+                    VStack(spacing: 4) {
+                        ForEach(Array(payload.topFlows.prefix(3))) { flow in
+                            WidgetFlowSmallPrintRow(
+                                flow: flow,
+                                palette: palette,
+                                isFullColor: isFullColor
+                            )
+                        }
+                    }
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 9.5)
+            .padding(.vertical, 8.5)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct WidgetMediumFlowView: View {
+    let payload: OptionBriefWidgetPayload
+    let palette: WidgetPalette
+    let isFullColor: Bool
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Rectangle()
+                .fill(palette.antiqueGold)
+                .frame(width: 3)
+                .widgetAccentable()
+
+            VStack(alignment: .leading, spacing: 5) {
+                // Header links to full Options Flow Tape lens
+                headerBar
+
+                Rectangle()
+                    .fill(palette.hairline)
+                    .frame(height: 1)
+
+                if payload.topFlows.isEmpty {
+                    Spacer(minLength: 6)
+                    Text("No active flow prints for \(payload.dateISO)")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(palette.inkMuted)
+                    Spacer(minLength: 6)
+                } else {
+                    VStack(spacing: 4.5) {
+                        ForEach(Array(payload.topFlows.prefix(3))) { flow in
+                            WidgetFlowMediumPrintRow(
+                                flow: flow,
+                                palette: palette,
+                                isFullColor: isFullColor
+                            )
+                        }
+                    }
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10.5)
+            .padding(.vertical, 8.5)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private var headerBar: some View {
+        let barContent = HStack(alignment: .center, spacing: 6) {
+            WidgetKZGMark(
+                size: 19,
+                onDarkMasthead: palette.isDark,
+                palette: palette
+            )
+
+            Text("OPTIONS FLOW · TOP 3")
+                .font(.system(size: 10, weight: .bold, design: .serif))
+                .tracking(0.55)
+                .foregroundStyle(palette.inkPrimary)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            Text(payload.dateISO)
+                .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(palette.inkMuted)
+                .lineLimit(1)
+
+            WidgetCPBadge(
+                text: "CP \(payload.formattedOverallCP)",
+                ratio: payload.overallCPRatio,
+                palette: palette,
+                isFullColor: isFullColor
+            )
+        }
+
+        if let flowDest = WidgetDeepLinks.flowURL {
+            Link(destination: flowDest) {
+                barContent
+            }
+            .buttonStyle(.plain)
+        } else {
+            barContent
+        }
+    }
+}
+
+private struct WidgetFlowSmallPrintRow: View {
+    let flow: WidgetFlowPreview
+    let palette: WidgetPalette
+    let isFullColor: Bool
+
+    var body: some View {
+        let railColor = palette.flowAccent(isBullish: flow.isBullish)
+
+        HStack(spacing: 0) {
+            Rectangle()
+                .fill(railColor)
+                .frame(width: 2.5)
+                .widgetAccentable()
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(flow.symbol)
+                        .font(.system(size: 11, weight: .bold, design: .serif))
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+
+                    Text(flow.expiryLabel)
+                        .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(palette.inkSecondary)
+                        .padding(.horizontal, 3.5)
+                        .padding(.vertical, 0.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(isFullColor ? palette.surfaceElevated : Color.clear)
+                        )
+                        .lineLimit(1)
+
+                    Spacer(minLength: 2)
+
+                    Text(flow.formattedPremium)
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.goldText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+
+                HStack(spacing: 4) {
+                    Text(flow.strategyTagLabel)
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(railColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+
+                    Spacer(minLength: 2)
+
+                    Text(flow.time)
+                        .font(.system(size: 7.5, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.inkMuted)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3.5)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                .fill(isFullColor ? palette.card : Color.clear)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                .stroke(palette.hairline, lineWidth: 0.8)
+        )
+    }
+}
+
+private struct WidgetFlowMediumPrintRow: View {
+    let flow: WidgetFlowPreview
+    let palette: WidgetPalette
+    let isFullColor: Bool
+
+    var body: some View {
+        if let destination = WidgetDeepLinks.symbolURL(for: flow.symbol) {
+            Link(destination: destination) {
+                rowCard
+            }
+            .buttonStyle(.plain)
+        } else {
+            rowCard
+        }
+    }
+
+    private var rowCard: some View {
+        let railColor = palette.flowAccent(isBullish: flow.isBullish)
+        let tagTint = palette.flowFill(isBullish: flow.isBullish)
+
+        return HStack(spacing: 0) {
+            Rectangle()
+                .fill(railColor)
+                .frame(width: 2.5)
+                .widgetAccentable()
+
+            HStack(alignment: .center, spacing: 7) {
+                // Symbol & print timestamp
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(flow.symbol)
+                        .font(.system(size: 12, weight: .bold, design: .serif))
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+
+                    Text(flow.time)
+                        .font(.system(size: 8, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.inkMuted)
+                        .lineLimit(1)
+                }
+                .frame(width: 46, alignment: .leading)
+
+                // Strategy text + strategy tag pill + expiry pill
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(flow.strategyText)
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.76)
+
+                    HStack(spacing: 4) {
+                        Text(flow.strategyTagLabel)
+                            .font(.system(size: 7.5, weight: .bold))
+                            .foregroundStyle(isFullColor ? railColor : palette.inkPrimary)
+                            .padding(.horizontal, 4.5)
+                            .padding(.vertical, 1)
+                            .background(
+                                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                    .fill(isFullColor ? tagTint : Color.clear)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                    .stroke(railColor.opacity(0.32), lineWidth: 0.65)
+                            )
+                            .lineLimit(1)
+
+                        Text(flow.expiryLabel)
+                            .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(palette.inkSecondary)
+                            .padding(.horizontal, 4.5)
+                            .padding(.vertical, 1)
+                            .background(
+                                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                    .fill(isFullColor ? palette.surfaceElevated : Color.clear)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                    .stroke(palette.hairlineStrong, lineWidth: 0.65)
+                            )
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                // Champagne-gold notional + bull/bear bias label
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(flow.formattedPremium)
+                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.goldText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+
+                    Text(flow.directionBadge)
+                        .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                        .tracking(0.4)
+                        .foregroundStyle(railColor)
+                        .lineLimit(1)
+                }
+                .frame(width: 52, alignment: .trailing)
+            }
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 3.5)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isFullColor ? palette.card : Color.clear)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .stroke(palette.hairline, lineWidth: 0.85)
+        )
+    }
+}
+
+private struct WidgetRiskRadarBadge: View {
+    let score: Int
+    let label: String
+    let palette: WidgetPalette
+    let isFullColor: Bool
+
+    var body: some View {
+        let fg = palette.riskForeground(for: score)
+        let fill = palette.riskFill(for: score)
+        let stroke = palette.riskStroke(for: score)
+
+        HStack(spacing: 3) {
+            Circle()
+                .fill(fg)
+                .frame(width: 4.5, height: 4.5)
+                .widgetAccentable()
+
+            Text(label)
+                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(isFullColor ? fg : palette.inkPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+        }
+        .padding(.horizontal, 5.5)
+        .padding(.vertical, 2)
+        .background(
+            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                .fill(isFullColor ? fill : Color.clear)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                .stroke(isFullColor ? stroke : palette.hairlineStrong, lineWidth: 0.8)
+        )
+    }
+}
+
+private struct WidgetBreadthCompactCard: View {
+    let breadthText: String
+    let warmFraction: Double
+    let palette: WidgetPalette
+    let isFullColor: Bool
+
+    var body: some View {
+        let clampedWarm = OptionAnalyticsEngine.clamped(warmFraction, min: 0.04, max: 0.96, fallback: 0.5)
+        let pal = palette
+        let fullColor = isFullColor
+
+        HStack(spacing: 0) {
+            Rectangle()
+                .fill(pal.emerald)
+                .frame(width: 2.5)
+                .widgetAccentable()
+
+            VStack(alignment: .leading, spacing: 2.5) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text("BREADTH")
+                        .font(.system(size: 7.5, weight: .semibold))
+                        .tracking(0.45)
+                        .foregroundStyle(pal.inkMuted)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 2)
+
+                    Text(breadthText)
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(pal.emerald)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+
+                // Micro Warm vs Cool Breadth Ratio Bar (Pure SwiftUI Canvas)
+                Canvas { context, size in
+                    guard size.width > 4, size.height > 1 else { return }
+                    let fullRect = CGRect(x: 0, y: 0, width: size.width, height: size.height)
+                    let radius = size.height * 0.5
+                    let coolColor = fullColor ? pal.cobalt.opacity(0.32) : pal.hairlineStrong
+                    context.fill(
+                        Path(roundedRect: fullRect, cornerRadius: radius),
+                        with: .color(coolColor)
+                    )
+                    let warmWidth = max(2.0, size.width * CGFloat(clampedWarm))
+                    let warmRect = CGRect(x: 0, y: 0, width: warmWidth, height: size.height)
+                    let warmColor = fullColor ? pal.emerald : Color.primary
+                    context.fill(
+                        Path(roundedRect: warmRect, cornerRadius: radius),
+                        with: .color(warmColor)
+                    )
+                }
+                .frame(maxWidth: .infinity, minHeight: 3, maxHeight: 3)
+            }
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 4)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                .fill(isFullColor ? palette.card : Color.clear)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                .stroke(palette.hairline, lineWidth: 0.9)
         )
     }
 }
@@ -1271,51 +2021,6 @@ private struct WidgetDominantLaneBadge: View {
     }
 }
 
-private struct WidgetAccentCalloutTile: View {
-    let eyebrow: String
-    let value: String
-    let accentColor: Color
-    let valueColor: Color
-    let fillColor: Color
-    let palette: WidgetPalette
-
-    var body: some View {
-        HStack(spacing: 0) {
-            Rectangle()
-                .fill(accentColor)
-                .frame(width: 2.5)
-                .widgetAccentable()
-
-            VStack(alignment: .leading, spacing: 1.5) {
-                Text(eyebrow)
-                    .font(.system(size: 7.5, weight: .semibold))
-                    .tracking(0.4)
-                    .foregroundStyle(palette.inkMuted)
-                    .lineLimit(1)
-
-                Text(value)
-                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(valueColor)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.74)
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4.5)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(fillColor)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .stroke(palette.hairline, lineWidth: 0.85)
-        )
-    }
-}
-
 private struct WidgetLargeKPITile: View {
     let eyebrow: String
     let value: String
@@ -1355,7 +2060,7 @@ private struct WidgetLargeKPITile: View {
                     .minimumScaleFactor(0.78)
             }
             .padding(.horizontal, 7)
-            .padding(.vertical, 5)
+            .padding(.vertical, 4.5)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(
@@ -1427,7 +2132,7 @@ private struct WidgetLargeSymbolRow: View {
                 .frame(width: 80, alignment: .trailing)
         }
         .padding(.horizontal, 9)
-        .padding(.vertical, 4.5)
+        .padding(.vertical, 3.8)
     }
 }
 

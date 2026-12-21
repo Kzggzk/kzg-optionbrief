@@ -512,7 +512,7 @@ public struct MassiveSettingsSheet: View {
                         .foregroundStyle(palette.inkPrimary)
                     Spacer()
                     EditorialBadge(
-                        viewModel.changelog.first.map { "v\($0.version)" } ?? "v1.06",
+                        "v\(viewModel.changelog.first?.version ?? "1.10")",
                         tone: .gold,
                         isMonospaced: true
                     )
@@ -985,6 +985,8 @@ public struct ExportStudioSheet: View {
                     copyDigestButton
                 }
             }
+
+            journalMarkdownRow
         }
     }
 
@@ -1079,6 +1081,95 @@ public struct ExportStudioSheet: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("export_copy_digest_btn")
+    }
+
+    private var journalMarkdownRow: some View {
+        HStack(spacing: 8) {
+            Button {
+                copyTradingJournalMarkdown()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "text.book.closed")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(palette.accentGold)
+                    Text(L10n.t("复制交易笔记 Markdown", "Copy Journal MD", lang))
+                        .font(OptionTypography.eyebrow)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                }
+                .foregroundStyle(palette.inkPrimary)
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: OptionTheme.minHitTarget)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(palette.card))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(palette.goldHairline, lineWidth: 1.1)
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("export_journal_md_btn")
+
+            Button {
+                shareTradingJournalMarkdownFile()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text(L10n.t("分享 .md", "Share .md", lang))
+                        .font(OptionTypography.eyebrow)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.80)
+                }
+                .foregroundStyle(palette.isDark ? palette.accentGold : palette.accentGoldSoft)
+                .padding(.horizontal, 12)
+                .frame(minHeight: OptionTheme.minHitTarget)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(palette.accentGold.opacity(palette.isDark ? 0.16 : 0.12))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(palette.goldHairline, lineWidth: 1.0)
+                )
+                .fixedSize(horizontal: true, vertical: false)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("export_journal_md_share_btn")
+        }
+    }
+
+    private func resolvedTradingJournalMarkdown() -> String {
+        let base = viewModel.tradingJournalMarkdown(language: exportLanguage)
+        if let note = trimmedCustomNote {
+            let prefix = isExportZH ? "> **简报批注：** \(note)" : "> **Briefing Note:** \(note)"
+            return "\(prefix)\n\n\(base)"
+        }
+        return base
+    }
+
+    private func copyTradingJournalMarkdown() {
+        let markdown = resolvedTradingJournalMarkdown()
+        UIPasteboard.general.string = markdown
+        HapticsManager.shared.playExportSuccess()
+        statusBanner = L10n.t("交易笔记 Markdown 已复制到剪贴板", "Trading journal Markdown copied to clipboard", lang)
+    }
+
+    private func shareTradingJournalMarkdownFile() {
+        let markdown = resolvedTradingJournalMarkdown()
+        let slug = isExportZH ? "zh" : "en"
+        let filename = "kzg-option-house-journal-\(viewModel.snapshot.dateISO)-\(slug).md"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+        do {
+            try markdown.write(to: url, atomically: true, encoding: .utf8)
+            UIPasteboard.general.string = markdown
+            HapticsManager.shared.playExportSuccess()
+            statusBanner = L10n.t("交易笔记 .md 已生成并复制，可直接分享至 Obsidian / Notion", "Trading journal .md ready to share & copied", lang)
+            sharePayload = ExportSharePayload(fileURL: url)
+        } catch {
+            HapticsManager.shared.playError()
+            statusBanner = error.localizedDescription
+        }
     }
 
     // MARK: Active Live Preview Area (Daily PNG / 3-Page PDF / 1080×1350 Symbol Card)
@@ -2252,7 +2343,7 @@ public struct AlertsSheet: View {
     }
 }
 
-// MARK: - 4. WatchlistDesksSheet (Create, Edit, Delete & Filter Custom Watchlist Desks)
+// MARK: - 4. WatchlistDesksSheet (Watchlist Desks 2.0 — Live Desk Telemetry, CRUD & Trading Journal MD Export)
 
 @MainActor
 public struct WatchlistDesksSheet: View {
@@ -2265,6 +2356,8 @@ public struct WatchlistDesksSheet: View {
     @State private var deskNameDraft: String = ""
     @State private var deskIconDraft: String = "star.fill"
     @State private var selectedSymbols: Set<String> = ["NVDA", "SPY", "QQQ"]
+    @State private var journalSharePayload: ExportSharePayload? = nil
+    @State private var journalStatusBanner: String? = nil
 
     private let iconChoices: [String] = [
         "star.fill", "bolt.fill", "cpu.fill", "shield.fill",
@@ -2283,14 +2376,48 @@ public struct WatchlistDesksSheet: View {
         viewModel.language
     }
 
+    private var isChinese: Bool {
+        lang == .zhHans
+    }
+
+    private var isRegularWidth: Bool {
+        horizontalSizeClass == .regular
+    }
+
     public var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    deskEditorCard
+                    journalExportBannerCard
+
+                    if let banner = journalStatusBanner {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(palette.positiveEmerald)
+                            Text(banner)
+                                .font(OptionTypography.caption)
+                                .foregroundStyle(palette.inkPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                        }
+                        .padding(10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(palette.positiveEmerald.opacity(0.12))
+                        )
+                    }
+
+                    if editingDeskID != nil {
+                        deskEditorCard
+                    }
+
                     savedDesksSection
+
+                    if editingDeskID == nil {
+                        deskEditorCard
+                    }
                 }
-                .padding(.horizontal, horizontalSizeClass == .regular ? 20 : 14)
+                .padding(.horizontal, isRegularWidth ? 20 : 14)
                 .padding(.vertical, 14)
             }
             .background(palette.canvas)
@@ -2308,7 +2435,83 @@ public struct WatchlistDesksSheet: View {
             }
         }
         .optionTheme(mode: viewModel.themeMode, systemScheme: colorScheme)
+        .sheet(item: $journalSharePayload) { payload in
+            ExportActivityShareSheet(items: [payload.fileURL])
+                .ignoresSafeArea()
+        }
         .accessibilityIdentifier("watchlist_desks_sheet")
+    }
+
+    private var journalExportBannerCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.t("个人观察台 2.0 · 交易笔记", "PERSONAL DESKS 2.0 · TRADING JOURNAL", lang))
+                        .font(OptionTypography.eyebrow)
+                        .foregroundStyle(palette.isDark ? palette.accentGold : palette.accentGoldSoft)
+                    Text(
+                        "\(viewModel.watchlists.count) \(L10n.t("个观察台", "Desks", lang)) · \(viewModel.notes.count) \(L10n.t("条标的笔记", "Notes", lang)) · \(viewModel.snapshot.dateISO)"
+                    )
+                    .font(OptionTypography.monoMicro)
+                    .monospacedDigit()
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                EditorialBadge(L10n.t("实时聚合", "Live Sync", lang), tone: .gold, isMonospaced: true)
+            }
+
+            Button {
+                exportTradingJournalMarkdown()
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "text.book.closed")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(L10n.t("导出交易笔记 MD", "Export Journal MD", lang))
+                        .font(OptionTypography.cardTitle)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.84)
+                }
+                .foregroundStyle(palette.accentGoldInk)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: OptionTheme.minHitTarget)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(palette.accentGold)
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("desks_export_journal_btn")
+        }
+        .editorialCard(accent: .gold, padding: 13)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("desks_journal_banner")
+    }
+
+    private func exportTradingJournalMarkdown() {
+        let markdown = viewModel.tradingJournalMarkdown(language: lang)
+        UIPasteboard.general.string = markdown
+        let slug = isChinese ? "zh" : "en"
+        let filename = "kzg-option-house-journal-\(viewModel.snapshot.dateISO)-\(slug).md"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+        do {
+            try markdown.write(to: url, atomically: true, encoding: .utf8)
+            HapticsManager.shared.playExportSuccess()
+            journalStatusBanner = L10n.t(
+                "交易笔记 Markdown 已复制并生成 .md 文件，可直接导入 Obsidian / Notion",
+                "Trading journal Markdown copied & .md file ready to share",
+                lang
+            )
+            journalSharePayload = ExportSharePayload(fileURL: url)
+        } catch {
+            HapticsManager.shared.playExportSuccess()
+            journalStatusBanner = L10n.t(
+                "交易笔记 Markdown 已复制到剪贴板",
+                "Trading journal Markdown copied to clipboard",
+                lang
+            )
+        }
     }
 
     private var deskEditorCard: some View {
@@ -2441,14 +2644,21 @@ public struct WatchlistDesksSheet: View {
 
             ForEach(viewModel.watchlists) { desk in
                 let isActive = viewModel.activeDeskFilterID == desk.id
-                VStack(alignment: .leading, spacing: 8) {
+                let metrics = viewModel.deskAggregateMetrics(for: desk)
+
+                VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 8) {
                         Image(systemName: desk.iconName)
                             .foregroundStyle(palette.accentGold)
                         Text(desk.name)
                             .font(OptionTypography.cardTitle)
                             .foregroundStyle(palette.inkPrimary)
-                        EditorialBadge("\(desk.symbols.count)", tone: .neutral, isMonospaced: true)
+                            .lineLimit(1)
+                        EditorialBadge(
+                            "\(metrics.matchedCount)/\(desk.symbols.count)",
+                            tone: isActive ? .gold : .neutral,
+                            isMonospaced: true
+                        )
                         Spacer()
                         Button {
                             HapticsManager.shared.playFilterToggle()
@@ -2490,18 +2700,28 @@ public struct WatchlistDesksSheet: View {
                         .buttonStyle(.plain)
                     }
 
+                    deskAggregateTelemetryStrip(metrics: metrics)
+
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(desk.symbols, id: \.self) { sym in
+                                let matchedRow = viewModel.snapshot.row(for: sym)
                                 Button {
                                     viewModel.openSymbolFocus(sym)
                                 } label: {
-                                    Text(sym)
-                                        .font(OptionTypography.monoContract)
-                                        .foregroundStyle(palette.inkPrimary)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 4)
-                                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(palette.surfaceElevated))
+                                    HStack(spacing: 4) {
+                                        if let row = matchedRow {
+                                            Circle()
+                                                .fill(row.isWarming ? palette.bullishTerracotta : palette.bearishCobalt)
+                                                .frame(width: 5, height: 5)
+                                        }
+                                        Text(sym)
+                                            .font(OptionTypography.monoContract)
+                                            .foregroundStyle(palette.inkPrimary)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(palette.surfaceElevated))
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -2509,8 +2729,122 @@ public struct WatchlistDesksSheet: View {
                     }
                 }
                 .editorialCard(accent: isActive ? .gold : .none, padding: 12, isSelected: isActive)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("desks_card_\(desk.id)")
             }
         }
+    }
+
+    private func deskAggregateTelemetryStrip(metrics: DeskAggregateMetrics) -> some View {
+        let goldAccent = palette.isDark ? palette.accentGold : palette.accentGoldSoft
+        let volText = OptionAnalyticsEngine.safeFormatVolumeTenK(metrics.totalVolumeTenK, isChinese: isChinese)
+        let premText = OptionAnalyticsEngine.safeFormatPremium(millions: metrics.totalPremiumMillions)
+        let cpText = OptionAnalyticsEngine.safeFormatCP(metrics.weightedCPRatio)
+        let cpColor = HeatColorScale.cpRatioAccent(cpRatio: metrics.weightedCPRatio, palette: palette)
+        let breadthText = "\(OptionAnalyticsEngine.safeFormatPct(metrics.warmingBreadthPct, decimals: 0, showPlus: false)) (\(metrics.warmingCount)/\(metrics.matchedCount))"
+        let breadthColor = metrics.warmingBreadthPct >= 50.0 ? palette.bullishTerracotta : palette.bearishCobalt
+        let hasMover = metrics.topMoverSymbol.isEmpty == false
+        let moverDeltaColor = metrics.topMoverDeltaPct >= 0.0 ? palette.bullishTerracotta : palette.bearishCobalt
+        let moverText = hasMover
+            ? "\(metrics.topMoverSymbol) \(OptionAnalyticsEngine.safeFormatPct(metrics.topMoverDeltaPct))"
+            : "—"
+
+        return Group {
+            if isRegularWidth {
+                HStack(spacing: 6) {
+                    deskRowMetricTile(label: L10n.t("总成交", "Total Vol", lang), value: volText, valueColor: palette.inkPrimary)
+                    deskRowMetricTile(label: L10n.t("权利金", "Premium", lang), value: premText, valueColor: goldAccent)
+                    deskRowMetricTile(label: L10n.t("加权 C/P", "Weighted CP", lang), value: cpText, valueColor: cpColor)
+                    deskRowMetricTile(label: L10n.t("升温广度", "Breadth %", lang), value: breadthText, valueColor: breadthColor)
+                    deskRowTopMoverTile(
+                        symbol: metrics.topMoverSymbol,
+                        displayText: moverText,
+                        hasMover: hasMover,
+                        valueColor: hasMover ? moverDeltaColor : palette.inkMuted
+                    )
+                }
+            } else {
+                VStack(spacing: 6) {
+                    HStack(spacing: 6) {
+                        deskRowMetricTile(label: L10n.t("总成交", "Total Vol", lang), value: volText, valueColor: palette.inkPrimary)
+                        deskRowMetricTile(label: L10n.t("权利金", "Premium", lang), value: premText, valueColor: goldAccent)
+                        deskRowMetricTile(label: L10n.t("加权 C/P", "Weighted CP", lang), value: cpText, valueColor: cpColor)
+                    }
+                    HStack(spacing: 6) {
+                        deskRowMetricTile(label: L10n.t("升温广度", "Breadth %", lang), value: breadthText, valueColor: breadthColor)
+                        deskRowTopMoverTile(
+                            symbol: metrics.topMoverSymbol,
+                            displayText: moverText,
+                            hasMover: hasMover,
+                            valueColor: hasMover ? moverDeltaColor : palette.inkMuted
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private func deskRowMetricTile(label: String, value: String, valueColor: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(OptionTypography.micro)
+                .foregroundStyle(palette.inkMuted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.80)
+            Text(value)
+                .font(OptionTypography.monoTableBold)
+                .monospacedDigit()
+                .foregroundStyle(valueColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(palette.surfaceElevated)
+        )
+    }
+
+    private func deskRowTopMoverTile(
+        symbol: String,
+        displayText: String,
+        hasMover: Bool,
+        valueColor: Color
+    ) -> some View {
+        Button {
+            guard hasMover else { return }
+            HapticsManager.shared.playSelection()
+            viewModel.openSymbolFocus(symbol)
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.t("领动标的", "Top Mover", lang))
+                    .font(OptionTypography.micro)
+                    .foregroundStyle(palette.inkMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.80)
+                Text(displayText)
+                    .font(OptionTypography.monoTableBold)
+                    .monospacedDigit()
+                    .foregroundStyle(valueColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(palette.surfaceElevated)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(hasMover ? palette.goldHairline : Color.clear, lineWidth: 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(hasMover == false)
     }
 }
 

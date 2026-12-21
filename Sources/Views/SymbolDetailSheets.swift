@@ -2242,6 +2242,7 @@ public struct SymbolDuelSheet: View {
                     metricsComparisonCard
                     normalized60DOverlayCard
                     intradayComparisonCard
+                    surfaceComparisonCard
                     quickJumpRow
                 }
                 .padding(.horizontal, horizontalSizeClass == .regular ? 20 : 12)
@@ -2526,6 +2527,273 @@ public struct SymbolDuelSheet: View {
             .frame(height: 130)
         }
         .editorialCard(accent: .cobalt, padding: 14)
+    }
+
+    private var surfaceComparisonCard: some View {
+        let leftData = frontExpirySurface(for: leftRow.symbol)
+        let rightData = frontExpirySurface(for: rightRow.symbol)
+        let leftSurface = leftData.surface
+        let rightSurface = rightData.surface
+
+        let leftMaxPainPct = spotDistancePct(level: leftSurface.maxPainStrike, spot: leftData.spot)
+        let rightMaxPainPct = spotDistancePct(level: rightSurface.maxPainStrike, spot: rightData.spot)
+        let leftFlipPct = spotDistancePct(level: leftSurface.gammaFlipStrike, spot: leftData.spot)
+        let rightFlipPct = spotDistancePct(level: rightSurface.gammaFlipStrike, spot: rightData.spot)
+
+        let expiryBadgeText: String = {
+            if leftData.expiry.isEmpty && rightData.expiry.isEmpty {
+                return L10n.t("近月曲面", "Front Expiry", lang)
+            }
+            if leftData.expiry == rightData.expiry || rightData.expiry.isEmpty {
+                return leftData.expiry
+            }
+            if leftData.expiry.isEmpty {
+                return rightData.expiry
+            }
+            return "\(leftData.expiry) / \(rightData.expiry)"
+        }()
+
+        let leftPositiveGEX = leftSurface.totalNetGEXMillions >= 0.0
+        let rightPositiveGEX = rightSurface.totalNetGEXMillions >= 0.0
+        let goldText = palette.isDark ? palette.accentGold : palette.accentGoldSoft
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.t("做市商期权曲面对决", "MARKET-MAKER SURFACE DUEL", lang))
+                        .font(OptionTypography.eyebrow)
+                        .foregroundStyle(palette.inkMuted)
+                    HStack(spacing: 10) {
+                        HStack(spacing: 4) {
+                            Circle().fill(palette.bullishTerracotta).frame(width: 7, height: 7)
+                            Text("\(leftRow.symbol) \(OptionAnalyticsEngine.safeFormatCurrency(leftData.spot))")
+                                .font(OptionTypography.monoMicro)
+                                .monospacedDigit()
+                                .foregroundStyle(palette.inkSecondary)
+                                .lineLimit(1)
+                        }
+                        HStack(spacing: 4) {
+                            Circle().fill(palette.bearishCobalt).frame(width: 7, height: 7)
+                            Text("\(rightRow.symbol) \(OptionAnalyticsEngine.safeFormatCurrency(rightData.spot))")
+                                .font(OptionTypography.monoMicro)
+                                .monospacedDigit()
+                                .foregroundStyle(palette.inkSecondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                Spacer(minLength: 6)
+                EditorialBadge(expiryBadgeText, tone: .gold, isMonospaced: true)
+            }
+
+            HairlineDivider(isGold: true)
+
+            duelSurfaceRow(
+                label: L10n.t("最大痛点", "Max Pain", lang),
+                subLabel: L10n.t("较现价 %", "vs Spot %", lang),
+                leftPrimary: formatDuelStrike(leftSurface.maxPainStrike),
+                leftSecondary: OptionAnalyticsEngine.safeFormatPct(leftMaxPainPct),
+                leftColor: goldText,
+                rightPrimary: formatDuelStrike(rightSurface.maxPainStrike),
+                rightSecondary: OptionAnalyticsEngine.safeFormatPct(rightMaxPainPct),
+                rightColor: goldText
+            )
+
+            HairlineDivider()
+
+            duelSurfaceRow(
+                label: L10n.t("净伽马 GEX", "Net GEX ($M)", lang),
+                subLabel: L10n.t("稳压 / 放大", "Dealer Regime", lang),
+                leftPrimary: formatDuelSignedGEX(leftSurface.totalNetGEXMillions),
+                leftSecondary: leftPositiveGEX ? L10n.t("+GEX 稳压", "+GEX Dampen", lang) : L10n.t("-GEX 放大", "-GEX Amplify", lang),
+                leftColor: leftPositiveGEX ? palette.positiveEmerald : palette.bullishTerracotta,
+                rightPrimary: formatDuelSignedGEX(rightSurface.totalNetGEXMillions),
+                rightSecondary: rightPositiveGEX ? L10n.t("+GEX 稳压", "+GEX Dampen", lang) : L10n.t("-GEX 放大", "-GEX Amplify", lang),
+                rightColor: rightPositiveGEX ? palette.positiveEmerald : palette.bullishTerracotta
+            )
+
+            HairlineDivider()
+
+            duelSurfaceRow(
+                label: L10n.t("伽马翻转", "Gamma Flip", lang),
+                subLabel: L10n.t("较现价 %", "vs Spot %", lang),
+                leftPrimary: formatDuelStrike(leftSurface.gammaFlipStrike),
+                leftSecondary: OptionAnalyticsEngine.safeFormatPct(leftFlipPct),
+                leftColor: palette.inkPrimary,
+                rightPrimary: formatDuelStrike(rightSurface.gammaFlipStrike),
+                rightSecondary: OptionAnalyticsEngine.safeFormatPct(rightFlipPct),
+                rightColor: palette.inkPrimary
+            )
+
+            HairlineDivider()
+
+            duelSurfaceRow(
+                label: L10n.t("多 / 空持仓墙", "Call / Put Wall", lang),
+                subLabel: "OI Wall · P/C",
+                leftPrimary: "C \(formatDuelStrike(leftSurface.callWallStrike))",
+                leftSecondary: "P \(formatDuelStrike(leftSurface.putWallStrike)) · \(String(format: "%.2f", OptionAnalyticsEngine.finite(leftSurface.putCallOIRatio)))",
+                leftColor: palette.bullishTerracotta,
+                rightPrimary: "C \(formatDuelStrike(rightSurface.callWallStrike))",
+                rightSecondary: "P \(formatDuelStrike(rightSurface.putWallStrike)) · \(String(format: "%.2f", OptionAnalyticsEngine.finite(rightSurface.putCallOIRatio)))",
+                rightColor: palette.bearishCobalt
+            )
+
+            HairlineDivider()
+
+            duelSurfaceRow(
+                label: L10n.t("平值 IV & 偏度", "ATM IV & Skew", lang),
+                subLabel: "25Δ Skew",
+                leftPrimary: String(format: "%.1f%%", OptionAnalyticsEngine.finite(leftSurface.atmIVPct)),
+                leftSecondary: "25Δ \(String(format: "%+.1fpt", OptionAnalyticsEngine.finite(leftSurface.skew25DeltaPct)))",
+                leftColor: palette.bullishTerracotta,
+                rightPrimary: String(format: "%.1f%%", OptionAnalyticsEngine.finite(rightSurface.atmIVPct)),
+                rightSecondary: "25Δ \(String(format: "%+.1fpt", OptionAnalyticsEngine.finite(rightSurface.skew25DeltaPct)))",
+                rightColor: palette.bearishCobalt
+            )
+
+            HStack(spacing: 8) {
+                Button {
+                    viewModel.openOptionChain(for: leftRow.symbol)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "tablecells")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("\(leftRow.symbol) \(L10n.t("完整曲面", "Full Surface", lang))")
+                            .font(OptionTypography.micro)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(palette.inkPrimary)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 34)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(palette.surfaceElevated)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(palette.bullishTerracotta.opacity(0.45), lineWidth: 0.9)
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("duel_left_chain_btn")
+
+                Button {
+                    viewModel.openOptionChain(for: rightRow.symbol)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "tablecells")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("\(rightRow.symbol) \(L10n.t("完整曲面", "Full Surface", lang))")
+                            .font(OptionTypography.micro)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(palette.inkPrimary)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 34)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(palette.surfaceElevated)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(palette.bearishCobalt.opacity(0.45), lineWidth: 0.9)
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("duel_right_chain_btn")
+            }
+            .padding(.top, 2)
+        }
+        .editorialCard(accent: .gold, padding: 14)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("duel_surface_comparison_card")
+    }
+
+    private func duelSurfaceRow(
+        label: String,
+        subLabel: String,
+        leftPrimary: String,
+        leftSecondary: String,
+        leftColor: Color,
+        rightPrimary: String,
+        rightSecondary: String,
+        rightColor: Color
+    ) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(leftPrimary)
+                    .font(OptionTypography.monoTableBold)
+                    .monospacedDigit()
+                    .foregroundStyle(leftColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Text(leftSecondary)
+                    .font(OptionTypography.monoMicro)
+                    .monospacedDigit()
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.74)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            VStack(spacing: 1) {
+                Text(label)
+                    .font(OptionTypography.micro)
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+                Text(subLabel)
+                    .font(OptionTypography.monoMicro)
+                    .foregroundStyle(palette.inkMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.74)
+            }
+            .frame(minWidth: 88, alignment: .center)
+
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(rightPrimary)
+                    .font(OptionTypography.monoTableBold)
+                    .monospacedDigit()
+                    .foregroundStyle(rightColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Text(rightSecondary)
+                    .font(OptionTypography.monoMicro)
+                    .monospacedDigit()
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.74)
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(.vertical, 3)
+    }
+
+    private func frontExpirySurface(for symbol: String) -> (expiry: String, spot: Double, surface: OptionChainSurfaceResult) {
+        let spot = viewModel.spotPrice(for: symbol)
+        let fullChain = viewModel.optionChain(for: symbol)
+        let frontExpiry = Array(Set(fullChain.map(\.expirationISO))).sorted().first ?? ""
+        let expiryChain = fullChain.filter { frontExpiry.isEmpty || $0.expirationISO == frontExpiry }
+        let surface = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: expiryChain, spot: spot)
+        return (frontExpiry, spot, surface)
+    }
+
+    private func formatDuelStrike(_ strike: Double) -> String {
+        let safe = OptionAnalyticsEngine.finite(strike)
+        let isWhole = abs(safe.truncatingRemainder(dividingBy: 1.0)) < 1e-4
+        return OptionAnalyticsEngine.safeFormatCurrency(safe, decimals: isWhole ? 0 : 1)
+    }
+
+    private func formatDuelSignedGEX(_ value: Double) -> String {
+        let safe = OptionAnalyticsEngine.finite(value)
+        let sign = safe >= 0.0 ? "+" : "-"
+        return String(format: "%@$%.1fM", sign, abs(safe))
+    }
+
+    private func spotDistancePct(level: Double, spot: Double) -> Double {
+        let safeSpot = OptionAnalyticsEngine.finite(spot)
+        guard safeSpot > 1e-6 else { return 0.0 }
+        return OptionAnalyticsEngine.finite(((OptionAnalyticsEngine.finite(level) - safeSpot) / safeSpot) * 100.0)
     }
 
     private var quickJumpRow: some View {

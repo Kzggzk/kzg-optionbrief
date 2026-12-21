@@ -346,9 +346,21 @@ final class OptionBriefUITests: XCTestCase {
         XCTAssertTrue(settingsApp.buttons["settings_mode_baseline"].waitForExistence(timeout: 8))
         settleUI(seconds: 0.75)
         capture("12_massive_settings", from: settingsApp)
+        settingsApp.terminate()
+
+        // 17: Watchlist Desks 2.0 (Light Ivory ZH) — Live Desk Aggregate Telemetry & Trading Journal MD
+        let desksApp = launchApp(arguments: [
+            "--uitest-light",
+            "--uitest-zh",
+            "--uitest-sheet=desks"
+        ])
+        XCTAssertTrue(desksApp.buttons["desks_close_btn"].waitForExistence(timeout: 12))
+        XCTAssertTrue(desksApp.buttons["desks_export_journal_btn"].waitForExistence(timeout: 8))
+        settleUI(seconds: 0.75)
+        capture("17_watchlist_desks_v108", from: desksApp)
     }
 
-    // MARK: - 3. Dark Obsidian EN — Overview, Flow, Rotation & Symbol Duel
+    // MARK: - 3. Dark Obsidian EN — Overview, Flow, Rotation, Symbol Duel & v1.10 Changelog
 
     @MainActor
     func test04DarkObsidianENOverviewFlowRotationAndSymbolDuel() {
@@ -389,6 +401,18 @@ final class OptionBriefUITests: XCTestCase {
         XCTAssertTrue(duelApp.buttons["duel_swap_btn"].waitForExistence(timeout: 8))
         settleUI(seconds: 0.8)
         capture("16_symbol_duel", from: duelApp)
+        duelApp.terminate()
+
+        // 18: Full 10-Iteration v1.10 Changelog Sheet (Dark Obsidian EN)
+        let changelogApp = launchApp(arguments: [
+            "--uitest-dark",
+            "--uitest-en",
+            "--uitest-sheet=changelog"
+        ])
+        XCTAssertTrue(changelogApp.buttons["changelog_close_btn"].waitForExistence(timeout: 12))
+        XCTAssertTrue(waitForAnyElement("changelog_sheet", in: changelogApp, timeout: 8))
+        settleUI(seconds: 0.75)
+        capture("18_changelog_v110", from: changelogApp)
     }
 
     // MARK: - 4. iPad Pro Dual-Pane Workstation Suite

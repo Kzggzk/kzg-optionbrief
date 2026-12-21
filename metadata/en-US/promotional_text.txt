@@ -1,1 +1,1 @@
-Institutional US options flow across 6 analytical lenses and 576 sessions—built for iPhone & iPad Pro Dual-Pane with optional Massive.com live chains & Greeks.
+Institutional US options flow, GEX/OI Wall surface analytics, Payoff IV/DTE lab & 576-session archive—built for iPhone, iPad Pro & WidgetKit 2.0.

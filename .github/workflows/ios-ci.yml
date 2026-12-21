@@ -7,6 +7,11 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
     inputs:
+      archive_verify_only:
+        description: "Archive, sign, export Release .ipa, verify codesign & PrivacyInfo.xcprivacy without uploading to ASC"
+        required: false
+        default: false
+        type: boolean
       release_testflight:
         description: "Archive, sign, validate, and upload OptionBrief .ipa to TestFlight"
         required: false
@@ -273,9 +278,9 @@ jobs:
           if-no-files-found: warn
 
   archive-and-upload:
-    name: Archive, Sign, Validate & Upload via asc (macos-15)
+    name: Archive, Sign, Validate & Optional ASC Upload (macos-15)
     needs: build-and-test
-    if: github.event_name == 'workflow_dispatch' && (inputs.release_testflight == true || inputs.submit_appstore == true)
+    if: github.event_name == 'workflow_dispatch' && (inputs.archive_verify_only == true || inputs.release_testflight == true || inputs.submit_appstore == true)
     runs-on: macos-15
     timeout-minutes: 45
 
@@ -335,12 +340,12 @@ jobs:
         id: signing
         env:
           IOS_CERT_P12_BASE64: ${{ secrets.IOS_CERT_P12_BASE64 || secrets.BUILD_CERTIFICATE_BASE64 }}
-          IOS_CERT_P12_PASSWORD: ${{ secrets.IOS_CERT_P12_PASSWORD || secrets.P12_PASSWORD }}
+          IOS_CERT_P12_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD || secrets.IOS_CERT_P12_PASSWORD || secrets.P12_PASSWORD }}
           IOS_APP_PROFILE_BASE64: ${{ secrets.IOS_APP_PROFILE_BASE64 || secrets.PROVISIONING_PROFILE_APP_BASE64 }}
           IOS_WIDGET_PROFILE_BASE64: ${{ secrets.IOS_WIDGET_PROFILE_BASE64 || secrets.PROVISIONING_PROFILE_WIDGET_BASE64 }}
         run: |
-          if [ -z "$IOS_CERT_P12_BASE64" ] || [ -z "$IOS_APP_PROFILE_BASE64" ] || [ -z "$IOS_WIDGET_PROFILE_BASE64" ]; then
-            echo "ERROR: Missing required signing secrets (IOS_CERT_P12_BASE64, IOS_APP_PROFILE_BASE64, IOS_WIDGET_PROFILE_BASE64)."
+          if [ -z "$IOS_CERT_P12_BASE64" ] || [ -z "$IOS_CERT_P12_PASSWORD" ] || [ -z "$IOS_APP_PROFILE_BASE64" ] || [ -z "$IOS_WIDGET_PROFILE_BASE64" ]; then
+            echo "ERROR: Missing required signing secrets (IOS_CERT_P12_BASE64, IOS_CERT_PASSWORD, IOS_APP_PROFILE_BASE64, IOS_WIDGET_PROFILE_BASE64)."
             exit 1
           fi
 
@@ -358,9 +363,11 @@ jobs:
             -k "$KEYCHAIN_PATH"
           security list-keychain -d user -s "$KEYCHAIN_PATH"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
 
-          PROFILES_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
-          mkdir -p "$PROFILES_DIR"
+          LEGACY_PROFILES_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+          XCODE16_PROFILES_DIR="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          mkdir -p "$LEGACY_PROFILES_DIR" "$XCODE16_PROFILES_DIR"
 
           install_profile() {
             local b64="$1"
@@ -374,7 +381,8 @@ jobs:
             uuid=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$decoded_plist")
             pname=$(/usr/libexec/PlistBuddy -c 'Print :Name' "$decoded_plist")
             rm -f "$decoded_plist"
-            cp "$tmp_file" "$PROFILES_DIR/${uuid}.mobileprovision"
+            cp "$tmp_file" "$LEGACY_PROFILES_DIR/${uuid}.mobileprovision"
+            cp "$tmp_file" "$XCODE16_PROFILES_DIR/${uuid}.mobileprovision"
             printf '%s' "$pname" > "$out_name_file"
             echo "Installed provisioning profile '${pname}' (UUID: ${uuid})"
           }
@@ -431,33 +439,129 @@ jobs:
 
           ls -lh build/export/
 
-      - name: Validate Signed IPA Structure & Code Signature
+      - name: Validate Signed IPA Structure, Code Signature & Privacy Manifests
+        env:
+          MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
+          ARCHIVE_VERIFY_ONLY: ${{ inputs.archive_verify_only }}
+          RELEASE_TESTFLIGHT: ${{ inputs.release_testflight }}
         run: |
+          set -euo pipefail
           IPA_PATH="build/export/OptionBrief.ipa"
+          REPORT_PATH="build/ipa_verification_report.txt"
           if [ ! -f "$IPA_PATH" ]; then
             echo "ERROR: Exported IPA not found at $IPA_PATH"
             exit 1
           fi
           rm -rf "$RUNNER_TEMP/ipa_verify"
-          mkdir -p "$RUNNER_TEMP/ipa_verify"
+          mkdir -p "$RUNNER_TEMP/ipa_verify" build
           unzip -q "$IPA_PATH" -d "$RUNNER_TEMP/ipa_verify"
-          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/ipa_verify/Payload/OptionBrief.app"
-          test -f "$RUNNER_TEMP/ipa_verify/Payload/OptionBrief.app/PrivacyInfo.xcprivacy"
-          test -f "$RUNNER_TEMP/ipa_verify/Payload/OptionBrief.app/PlugIns/OptionBriefWidget.appex/PrivacyInfo.xcprivacy"
-          echo "Signed IPA code signature and privacy manifests verified."
+
+          APP_BUNDLE="$RUNNER_TEMP/ipa_verify/Payload/OptionBrief.app"
+          WIDGET_BUNDLE="$APP_BUNDLE/PlugIns/OptionBriefWidget.appex"
+          IPA_BYTES="$(wc -c < "$IPA_PATH" | tr -d ' ')"
+          IPA_SHA256="$(shasum -a 256 "$IPA_PATH" | awk '{print $1}')"
+
+          {
+            echo "=== OptionBrief Signed Release IPA Verification Report ==="
+            echo "IPA Path: $IPA_PATH"
+            echo "IPA Size (bytes): $IPA_BYTES"
+            echo "IPA SHA-256: $IPA_SHA256"
+            echo "Marketing Version: ${MARKETING_VERSION} (Build ${{ github.run_number }})"
+            echo "Mode: archive_verify_only=${ARCHIVE_VERIFY_ONLY}, release_testflight=${RELEASE_TESTFLIGHT}"
+            echo ""
+            echo "--- codesign --verify --deep --strict (App) ---"
+          } > "$REPORT_PATH"
+
+          codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE" 2>&1 | tee -a "$REPORT_PATH"
+
+          {
+            echo ""
+            echo "--- codesign --verify --strict (Widget Extension) ---"
+          } >> "$REPORT_PATH"
+          codesign --verify --strict --verbose=2 "$WIDGET_BUNDLE" 2>&1 | tee -a "$REPORT_PATH"
+
+          {
+            echo ""
+            echo "--- codesign -dvv (App Signature Metadata) ---"
+          } >> "$REPORT_PATH"
+          codesign -dvv "$APP_BUNDLE" 2>&1 | tee -a "$REPORT_PATH"
+
+          {
+            echo ""
+            echo "--- codesign -dvv (Widget Signature Metadata) ---"
+          } >> "$REPORT_PATH"
+          codesign -dvv "$WIDGET_BUNDLE" 2>&1 | tee -a "$REPORT_PATH"
+
+          test -f "$APP_BUNDLE/embedded.mobileprovision"
+          test -f "$WIDGET_BUNDLE/embedded.mobileprovision"
+          test -f "$APP_BUNDLE/PrivacyInfo.xcprivacy"
+          test -f "$WIDGET_BUNDLE/PrivacyInfo.xcprivacy"
+
+          python3 - "$APP_BUNDLE" "$WIDGET_BUNDLE" <<'PYVERIFY' | tee -a "$REPORT_PATH"
+          import json, os, plistlib, sys
+
+          app_dir, widget_dir = sys.argv[1], sys.argv[2]
+          print("\n--- Embedded Info.plist & PrivacyInfo.xcprivacy Audit ---")
+
+          with open(os.path.join(app_dir, "Info.plist"), "rb") as f:
+              app_info = plistlib.load(f)
+          with open(os.path.join(widget_dir, "Info.plist"), "rb") as f:
+              widget_info = plistlib.load(f)
+
+          assert app_info.get("CFBundleIdentifier") == "com.kzg.optionbrief", f"Unexpected app bundle id: {app_info.get('CFBundleIdentifier')}"
+          assert app_info.get("ITSAppUsesNonExemptEncryption") is False, "ITSAppUsesNonExemptEncryption must be false"
+          assert widget_info.get("CFBundleIdentifier") == "com.kzg.optionbrief.widget", f"Unexpected widget bundle id: {widget_info.get('CFBundleIdentifier')}"
+          print(f"App Info.plist: id={app_info['CFBundleIdentifier']} version={app_info.get('CFBundleShortVersionString')} ({app_info.get('CFBundleVersion')}) nonExemptEncryption={app_info.get('ITSAppUsesNonExemptEncryption')}")
+          print(f"Widget Info.plist: id={widget_info['CFBundleIdentifier']} version={widget_info.get('CFBundleShortVersionString')} ({widget_info.get('CFBundleVersion')})")
+
+          for label, bundle in (("App", app_dir), ("Widget", widget_dir)):
+              p_path = os.path.join(bundle, "PrivacyInfo.xcprivacy")
+              with open(p_path, "rb") as f:
+                  priv = plistlib.load(f)
+              assert priv.get("NSPrivacyTracking") is False, f"{label}: NSPrivacyTracking must be false"
+              assert priv.get("NSPrivacyTrackingDomains") == [], f"{label}: NSPrivacyTrackingDomains must be empty"
+              assert priv.get("NSPrivacyCollectedDataTypes") == [], f"{label}: NSPrivacyCollectedDataTypes must be empty"
+              apis = priv.get("NSPrivacyAccessedAPITypes")
+              assert isinstance(apis, list) and len(apis) == 1, f"{label}: unexpected NSPrivacyAccessedAPITypes: {apis}"
+              assert apis[0].get("NSPrivacyAccessedAPIType") == "NSPrivacyAccessedAPICategoryUserDefaults"
+              assert apis[0].get("NSPrivacyAccessedAPITypeReasons") == ["CA92.1"]
+              print(f"{label} PrivacyInfo.xcprivacy PASS: {json.dumps(priv, sort_keys=True)}")
+
+          print("ALL SIGNED IPA CHECKS PASSED.")
+          PYVERIFY
+
+          {
+            echo "## OptionBrief Signed Release IPA Verification"
+            echo "- **IPA Size**: \`${IPA_BYTES}\` bytes"
+            echo "- **SHA-256**: \`${IPA_SHA256}\`"
+            echo "- **Code Signature**: \`codesign --verify --deep --strict\` PASS (App + Widget)"
+            echo "- **PrivacyInfo.xcprivacy**: Strictly \`CA92.1\` UserDefaults only, \`NSPrivacyTracking=false\` (App + Widget)"
+            echo "- **ASC Upload**: \`release_testflight=${RELEASE_TESTFLIGHT}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Signed IPA Verification Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: optionbrief-signed-ipa-verification-report
+          path: |
+            build/ipa_verification_report.txt
+            build/ExportOptions.plist
+          if-no-files-found: warn
 
       - name: Upload & Validate IPA via asc CLI
         id: asc_upload
+        if: inputs.release_testflight == true || inputs.submit_appstore == true
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_PRIVATE_KEY_B64: ${{ secrets.ASC_PRIVATE_KEY_B64 || secrets.ASC_PRIVATE_KEY_BASE64 }}
+          ASC_PRIVATE_KEY_B64: ${{ secrets.ASC_PRIVATE_KEY_P8_BASE64 || secrets.ASC_PRIVATE_KEY_B64 || secrets.ASC_PRIVATE_KEY_BASE64 }}
           CONFIGURED_ASC_APP_ID: ${{ vars.ASC_APP_ID || secrets.ASC_APP_ID }}
           MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
           ASC_UPLOAD_TIMEOUT_SECONDS: "600"
         run: |
           if [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_PRIVATE_KEY_B64" ]; then
-            echo "ERROR: Missing ASC API credentials (ASC_KEY_ID, ASC_ISSUER_ID, ASC_PRIVATE_KEY_B64)."
+            echo "ERROR: Missing ASC API credentials (ASC_KEY_ID, ASC_ISSUER_ID, ASC_PRIVATE_KEY_P8_BASE64)."
             exit 1
           fi
 
@@ -502,7 +606,7 @@ jobs:
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_PRIVATE_KEY_B64: ${{ secrets.ASC_PRIVATE_KEY_B64 || secrets.ASC_PRIVATE_KEY_BASE64 }}
+          ASC_PRIVATE_KEY_B64: ${{ secrets.ASC_PRIVATE_KEY_P8_BASE64 || secrets.ASC_PRIVATE_KEY_B64 || secrets.ASC_PRIVATE_KEY_BASE64 }}
           RESOLVED_ASC_APP_ID: ${{ steps.asc_upload.outputs.app_id }}
           MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
           SUBMIT_APPSTORE_INPUT: ${{ inputs.submit_appstore }}

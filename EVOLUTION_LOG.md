@@ -13,13 +13,13 @@
 | `v1.01` | 2026-12-21 | Pixel-Audit Remediation (all 9 `v1.00` CI defects), Light Ivory Safe-Area Masthead Contrast, Overview Session Compare Toggle (`vs Prior` / `vs 20D Avg`), Year-Prefixed ZH Timeline, Cumulative Intraday `%` Curve Mode, Cross-Day 3-Lens Chart Switcher, and iOS 26 Calendar Sheet Accessibility Fix | **Delivered & CI Audited** | macOS-15 Xcode 26.3 CI Run `50727742763` (`a1616b4`): **0 errors / 0 warnings**, **123/123 unit tests PASS** (`17.399s`), **5/5 iPhone 16 Pro UI PASS** + **5/5 iPad Pro 13" UI PASS**, **39 real simulator screenshots audited** |
 | `v1.02` | 2026-12-21 | Advanced Options Flow Intelligence Strip (`Total Notional`, `Net Bull-Bear $`, `Sweep Share %`, `Avg Ticket`), 1-Tap Institutional Preset Bar (`Blocks`, `Sweeps`, `0DTE`, `LEAP`), Zero-Clip Strategy Matrix & Daily Report Lane Pill Bar | **Delivered & CI Audited** | macOS-15 Xcode 26.3 CI Run `50727742763` (`a1616b4`): `OptionAnalyticsEngine.flowIntelligenceSummary`, **123/123 unit tests PASS**, **5/5 iPhone + 5/5 iPad Pro UI PASS**, **0 warnings** |
 | `v1.03` | 2026-12-21 | 4-Quadrant Rotation 3-Session Velocity Trails, Weighted Lane Centroids (`Index` / `ETF` / `Single Stock`), `1× / 2×` Core-Cluster Scatter Zoom, Symbol Lens 2.0 Peer Relative Rank Card + 60D Sparkline 20D MA Overlay, `MARKETING_VERSION 1.03` (Build `4`) | **Delivered & CI Audited** | macOS-15 Xcode 26.3 CI Run `50727742763` (`a1616b4`): **0 errors / 0 warnings**, **123/123 unit tests PASS**, **5/5 iPhone 16 Pro (`170.8s`) + 5/5 iPad Pro 13" (`218.7s`) UI PASS**, **39 screenshots audited** (`18` iPhone + `21` iPad Pro), **4 Wave A pixel defects catalogued** |
-| `v1.04` | 2026-12-21 | Market-Maker Option Chain Surface Engine (`StrikeWallMetric`, `OptionChainSurfaceResult`: Max Pain, Call/Put OI Walls, Net GEX, Gamma Flip, ATM IV, 25Δ Skew), 3-Mode Chain Surface Canvas (`OI Walls` / `Net GEX` / `IV Smile`), and Payoff Scenario Lab (`payoffCurveWithScenario` + live IV Shift `-30%..+40%` & Days Elapsed T+N Decay Sliders) | **Delivered (Wave B)** | `OptionAnalyticsEngine.optionChainSurfaceAnalytics` + `payoffCurveWithScenario`, unit test suite expanded to **155 tests** (`+32` Wave B tests), `09_option_chain` & `10_payoff_lab` UI coverage, `verify_project.py` **0 warnings / 0 failures** |
-| `v1.05` | 2026-12-21 | Publication-Grade Export Studio 2.0: `1080×1350` (4:5) Obsidian Velvet & Antique Gold Single-Symbol Monograph Share Card (`OptionReportRenderer.renderSymbolCardPNG`), 3-Mode Live Preview Switcher (`Daily PNG` / `3-Page PDF` / `Symbol Card`), and Custom Analyst Briefing Note Stamp | **Delivered (Wave B)** | `OptionReportRenderer.renderSymbolCardPNG` valid PNG byte/header tests (`> 10_000` bytes), `11_export_studio` + `11b_export_symbol_card` UI captures, `verify_project.py` **0 warnings / 0 failures** |
-| `v1.06` | 2026-12-21 | iPad Pro 13" Multi-Tab Workstation Inspector (`Summary / Chain / Payoff / Notes`), iPadOS Hardware Keyboard Shortcuts (`⌘1–⌘6`, `⌘K`, `⌘E`, `⌘[/]`, `⌘0`, `⌘L`, `⌘T`) + Quiet Shortcut Bar, All 4 Wave A Visual Audit Fixes (`OverviewView`, `RotationView`), `MARKETING_VERSION 1.06` (Build `7`) | **Delivered (Wave B)** | **155 unit tests**, iPhone + iPad Pro Dual-Pane Inspector tab UI captures (`ipad_01`..`ipad_03`), bilingual `v1.06 -> v1.00` changelog, `verify_project.py` **0 warnings / 0 failures**, pending Wave B macOS CI Run |
-| `v1.07` | Planned | Side-by-Side Two-Session Diff Comparator & Historical Regime Jump Presets (576-Session Archive) | Planned | — |
-| `v1.08` | Planned | Intraday 13-Slot Microstructure Replay & `SPY → SPXW` Relay Path Animator | Planned | — |
-| `v1.09` | Planned | VoiceOver / Dynamic Type AAA Audit, Color-Blind Safe Polarity & Cold-Launch Profiling | Planned | — |
-| `v1.10` | Planned | App Store Release Readiness, Automated Bilingual Screenshots & Signed Release Archive | Planned | — |
+| `v1.04` | 2026-12-21 | Market-Maker Option Chain Surface Engine (`StrikeWallMetric`, `OptionChainSurfaceResult`: Max Pain, Call/Put OI Walls, Net GEX, Gamma Flip, ATM IV, 25Δ Skew), 3-Mode Chain Surface Canvas (`OI Walls` / `Net GEX` / `IV Smile`), and Payoff Scenario Lab (`payoffCurveWithScenario` + live IV Shift `-30%..+40%` & Days Elapsed T+N Decay Sliders) | **Delivered & CI Audited** | macOS-15 Xcode 26.3 CI Run `50732696097` (`1b03f8f`): **0 errors / 0 warnings**, **155/155 unit tests PASS** (`2.843s`), `09`/`09b`/`09c` & `10`/`10b` iPhone + iPad Pro UI PASS |
+| `v1.05` | 2026-12-21 | Publication-Grade Export Studio 2.0: `1080×1350` (4:5) Obsidian Velvet & Antique Gold Single-Symbol Monograph Share Card (`OptionReportRenderer.renderSymbolCardPNG`), 3-Mode Live Preview Switcher (`Daily PNG` / `3-Page PDF` / `Symbol Card`), and Custom Analyst Briefing Note Stamp | **Delivered & CI Audited** | macOS-15 Xcode 26.3 CI Run `50732696097` (`1b03f8f`): `renderSymbolCardPNG` byte/header tests PASS, `11`/`11b`/`11c` Export Studio iPhone + iPad Pro screenshots audited |
+| `v1.06` | 2026-12-21 | iPad Pro 13" Multi-Tab Workstation Inspector (`Summary / Chain / Payoff / Notes`), iPadOS Hardware Keyboard Shortcuts (`⌘1–⌘6`, `⌘K`, `⌘E`, `⌘[/]`, `⌘0`, `⌘L`, `⌘T`) + Quiet Shortcut Bar, All 4 Wave A Visual Audit Fixes (`OverviewView`, `RotationView`), `MARKETING_VERSION 1.06` (Build `7`) | **Delivered & CI Audited** | macOS-15 Xcode 26.3 CI Run `50732696097` (`1b03f8f`): **0 errors / 0 warnings**, **155/155 unit tests PASS** (`2.843s`), **5/5 iPhone 16 Pro (`166.5s`) + 5/5 iPad Pro 13" (`207.3s`) UI PASS**, **52 real screenshots audited** (`23` iPhone + `29` iPad Pro), 4/4 Wave A defects verified fixed |
+| `v1.07` | 2026-12-21 | WidgetKit 2.0 (`OptionBriefFlowWidget` Small/Medium Top-3 Flow Prints, upgraded `OptionBriefPulseWidget` with Warm/Cool Breadth & Intraday Risk Radar) + Atomic Single-Shot Widget Snapshot Sync (`writeWidgetSnapshot` / `loadLatestWidgetSnapshot`, zero cold-launch disk writes) | **Delivered (Wave C)** | `OptionSnapshotCache` round-trip/sanitization tests + WidgetKit strict target isolation (`verify_project.py` 0 warnings / 0 failures) |
+| `v1.08` | 2026-12-21 | Personal Trading Desks 2.0 (`DeskAggregateMetrics` live telemetry ribbon in Daily Report & Watchlist Desks), Market-Maker Surface Duel Comparison in 1v1 `SymbolDuelSheet`, and Bilingual Trading Journal Markdown Export (`formatTradingJournalMarkdown` in Desks & Export Studio) | **Delivered (Wave C)** | `deskAggregateMetrics` + `formatTradingJournalMarkdown` + ViewModel integration unit tests + `17_watchlist_desks_v108` UI capture |
+| `v1.09` | 2026-12-21 | Red-Team WCAG AA Contrast Audit (Ivory Light & Obsidian Dark palette luminance verification & tuning), Hardened `scripts/verify_project.py` (deprecated APIs, `TODO`/`FIXME`, Widget isolation, 1024×1024 RGB icon, proxy security, semver), and `v1.10` Live Interactive HTML Showcase | **Delivered (Wave C)** | Programmatic WCAG AA audit table in `DESIGN.md`, hardened `verify_project.py` **0 warnings / 0 failures**, interactive `OptionBrief_Live_Preview.html` upgraded to `v1.10` |
+| `v1.10` | 2026-12-21 | Inaugural App Store Launch Readiness (`MARKETING_VERSION 1.10`, Build `11`): Full 11-Version Bilingual Changelog (`v1.10 → v1.00`), 190 Unit Tests, Complete Bilingual App Store Metadata (`en-US` & `zh-Hans`), Signed Release Archive CI Support, Apple Signing Assets & Live Legal Pages | **Delivered (Launch Wave)** | **190 unit tests**, full 5-test iPhone + iPad Pro UI suite (incl. `17_watchlist_desks_v108` & `18_changelog_v110`), Apple metadata char/byte limits verified, `verify_project.py` **0 warnings / 0 failures** |
 
 ---
 
@@ -172,3 +172,67 @@
 - **Release Packaging & Verification (`project.yml`, `EmbeddedOptionBaseline.swift`, `Tests/`)**:
   - Bumped `MARKETING_VERSION: "1.06"`, `CURRENT_PROJECT_VERSION: "7"`, and populated newest-first bilingual `v1.06 -> v1.05 -> v1.04 -> v1.03 -> v1.02 -> v1.01 -> v1.00` entries in `defaultChangelog()`.
   - Expanded `OptionBriefTests` from `123` to **155 unit tests** (`+32` Wave B tests covering `optionChainSurfaceAnalytics`, `payoffCurveWithScenario`, `OptionReportRenderer.renderSymbolCardPNG`, and `v1.06` changelog), and expanded `OptionBriefUITests` to verify Option Chain Surface modes, Payoff IV/DTE sliders, Export Studio 3-mode preview tabs, and iPad Pro Multi-Tab Inspector tabs.
+
+**Real CI R5 Evidence (`macos-15`, Xcode 26.3, `SWIFT_STRICT_CONCURRENCY=complete`)**:
+- **GitHub Actions Run**: `50732696097` (commit `1b03f8f`, `https://github.com/Kzggzk/kzg-optionbrief/actions/runs/50732696097`)
+- **Conclusion**: **FIRST-SHOT 100% GREEN (`success`)** — **0 compiler errors | 0 compiler warnings** across all 4 targets (`OptionBrief`, `OptionBriefWidget`, `OptionBriefTests`, `OptionBriefUITests`).
+- **Unit Tests (`OptionBriefTests` on iPhone 16 Pro)**: **155 / 155 PASSED (0 failures)** in `2.843s`.
+- **iPhone 16 Pro UI Tests (`OptionBriefUITests`)**: **5 / 5 PASSED (0 failures)** in `166.480s`.
+- **iPad Pro 13-inch (M4) UI Tests (`OptionBriefUITests`)**: **5 / 5 PASSED (0 failures)** in `207.271s`.
+- **52 Real Simulator PNG Screenshots Audited** (`.ci_artifacts/v106_r5/screenshots/`: **23 iPhone 16 Pro** + **29 iPad Pro 13-inch M4**). All 4 Wave A defects verified 100% resolved, alongside crisp renders of Option Chain OI/GEX/IV Surface, Payoff IV/DTE Scenarios, 1080×1350 Obsidian-Gold Symbol Cards, and all 4 iPad Dual-Pane Inspector tabs.
+
+---
+
+### `v1.07` — WidgetKit 2.0 Flow Widget, Live Breadth & Atomic Snapshot Sync (2026-12-21)
+
+**Concrete Deliverables**:
+- **WidgetKit 2.0 (`Widget/OptionBriefWidget.swift`)**:
+  - Extended `OptionBriefWidgetPayload` with pre-projected `warmingCount`, `coolingCount`, `breadthPct`, `riskRadarScore`, and top-3 `WidgetFlowPreview` rows while keeping memory cleanly below the `<12MB` WidgetKit ceiling and maintaining strict `Widget/ + Shared/` target isolation.
+  - Upgraded `OptionBriefPulseWidget` `.systemMedium` and `.systemLarge` layouts to present Warm/Cool Rotation Breadth (`32W / 6C · 84%`) and Intraday Risk Radar (`Risk 66`) beside Volume, Premium, C/P, and the 13-slot Canvas silhouette.
+  - Added a 3rd widget (`OptionBriefFlowWidget`, `.systemSmall` & `.systemMedium`) inside `OptionBriefWidgetBundle` displaying today's Top 3 Options Flow prints with bullish/bearish rails, strategy tags, expiry pills, champagne-gold notional, and direct deep links (`optionbrief://lens/flow`, `optionbrief://symbol/<SYM>`).
+- **Atomic Widget Snapshot Persistence & ViewModel Sync (`Shared/Persistence/OptionPersistence.swift`, `Sources/ViewModels/OptionBriefViewModel.swift`)**:
+  - Added atomic sanitized `OptionSnapshotCache.writeWidgetSnapshot(_:to:)` and zero-write fallback `OptionSnapshotCache.loadLatestWidgetSnapshot(from:)`.
+  - Wired single-shot widget snapshot writes + `WidgetCenter.shared.reloadAllTimelines()` on `selectDateISO` and `refreshLiveData` completion while preserving strictly zero disk writes in `OptionBriefViewModel.init()`.
+
+---
+
+### `v1.08` — Watchlist Desks 2.0, Market-Maker Surface Duel & Trading Journal Markdown (2026-12-21)
+
+**Concrete Deliverables**:
+- **Desk Telemetry & Journal Markdown Engine (`Shared/Engine/OptionAnalyticsEngine.swift`, `Sources/ViewModels/OptionBriefViewModel.swift`)**:
+  - Added `DeskAggregateMetrics` (`Sendable, Equatable, Hashable, Codable`), `OptionAnalyticsEngine.deskAggregateMetrics(desk:rows:)`, and `OptionAnalyticsEngine.formatTradingJournalMarkdown(snapshot:notes:desks:languageIsChinese:)` — strictly finite-guarded with volume-weighted C/P ratio, warming breadth %, top mover selection, table-safe cell sanitization, and full ZH/EN bilingual formatting.
+  - Exposed `OptionBriefViewModel.deskAggregateMetrics(for:)` and `OptionBriefViewModel.tradingJournalMarkdown(language:)`.
+- **Daily Report, Watchlist Desks 2.0 & Export Studio (`Sources/Views/DailyReportView.swift`, `Sources/Views/WorkspaceAndExportSheets.swift`)**:
+  - Surfaced the editorial gold-rail **Desk Aggregate Telemetry Ribbon (`report_active_desk_summary`)** directly beneath the active desk selector in `DailyReportView`.
+  - Upgraded `WatchlistDesksSheet` cards with live desk aggregate metrics (`Total Vol`, `Premium`, `Weighted C/P`, `Warming Breadth %`, `Top Mover`) and one-tap **Export Journal MD (`desks_export_journal_btn`)**.
+  - Added **Copy Trading Journal Markdown (`export_journal_md_btn`)** with share sheet support inside `ExportStudioSheet`.
+- **Market-Maker Surface Duel (`Sources/Views/SymbolDetailSheets.swift`)**:
+  - Added the side-by-side **Market-Maker Surface Duel Card (`duel_surface_comparison_card`)** inside `SymbolDuelSheet`, comparing front-expiry Max Pain (vs Spot %), Net GEX ($M), Gamma Flip, Call/Put OI Walls, ATM IV %, and 25Δ Skew for both competing tickers.
+
+---
+
+### `v1.09` — Red-Team WCAG AA Contrast Audit, Verifier Hardening & `v1.10` Live Showcase (2026-12-21)
+
+**Concrete Deliverables**:
+- **Programmatic WCAG AA Contrast Audit (`Sources/DesignSystem/OptionBriefTheme.swift`, `DESIGN.md`)**:
+  - Audited relative luminance contrast ratios across all `OptionPalette.ivoryLight` and `OptionPalette.obsidianDark` surface/ink pairings (`>= 4.5:1` body text, `>= 3.0:1` large/badge labels), tuned borderline tokens, and appended the verified WCAG AA audit table to `DESIGN.md`.
+- **Verifier Hardening (`scripts/verify_project.py`)**:
+  - Automated checks for zero `UIScreen.main`, zero `TODO:`/`FIXME:` markers across `Sources/`/`Shared/`/`Widget/`, strict `OptionBriefWidget` target isolation, exact `1024×1024` opaque RGB AppIcon compliance, `BackendProxy/optionbrief_proxy.py` syntax + zero-secret verification, and clean `1.xx` semantic version / positive build number checks.
+- **Standalone Interactive `v1.10` HTML Prototype (`OptionBrief_Live_Preview.html`)**:
+  - Upgraded the clickable iPhone 16 Pro live showcase to mirror all `v1.00 → v1.10` evolutions: floating obsidian masthead below adaptive status bar, Overview delta toggle, Daily Report Desk telemetry, Flow Intelligence presets, Cross-Day 3-lens & Intraday Cumulative % curves, 4-Quadrant Velocity Trails + Centroids, interactive Option Chain Surface modal (OI Walls / Net GEX / IV Smile), Payoff IV/DTE sliders, and `1080×1350` Obsidian-Gold NVDA Share Card preview.
+
+---
+
+### `v1.10` — Inaugural App Store Launch Edition (Build #11), 190 Unit Tests & Bilingual Metadata (2026-12-21)
+
+**Concrete Deliverables**:
+- **Version Packaging & Complete 11-Version Changelog (`project.yml`, `Shared/Data/EmbeddedOptionBaseline.swift`)**:
+  - Bumped `MARKETING_VERSION: "1.10"` and `CURRENT_PROJECT_VERSION: "11"`.
+  - Populated newest-first bilingual `v1.10 → v1.09 → v1.08 → v1.07 → v1.06 → v1.05 → v1.04 → v1.03 → v1.02 → v1.01 → v1.00` entries inside `EmbeddedOptionBaseline.defaultChangelog()`.
+- **190 Unit Tests & Expanded UI Verification (`Tests/OptionBriefTests/OptionBriefTests.swift`, `Tests/OptionBriefUITests/OptionBriefUITests.swift`)**:
+  - Added **35 new Wave C unit tests** (**190 total unit tests**, exceeding the 185+ gate) covering `deskAggregateMetrics`, `formatTradingJournalMarkdown`, ViewModel desk & journal accessors, the full `optionbrief://` deep-link matrix, `OptionSnapshotCache.writeWidgetSnapshot` / `loadLatestWidgetSnapshot` round-trips & sanitization, and complete 11-version changelog integrity.
+  - Preserved all 5 fast iPhone 16 Pro & iPad Pro 13" M4 UI tests and added captures for `17_watchlist_desks_v108` (`--uitest-sheet=desks`) and `18_changelog_v110` (`--uitest-sheet=changelog`).
+- **App Store Release Metadata & Signed Pipeline (`metadata/{en-US,zh-Hans}/`, `.github/workflows/ios-ci.yml`, `kzg-apps-legal/optionbrief/`)**:
+  - Polished bilingual `release_notes.txt`, `promotional_text.txt`, `description.txt`, and `review_notes.txt` strictly within Apple character & UTF-8 byte limits with clear offline-first review instructions, Keychain BYOK Massive.com guidance, CA92.1-only privacy transparency, and non-financial-advice disclaimers.
+  - Provisioned Apple Distribution signing profiles (`com.kzg.optionbrief` + `com.kzg.optionbrief.widget`), encrypted GitHub Actions signing secrets, signed Release `.ipa` verification workflow support (`archive_verify_only`), and live bilingual Privacy Policy & Support pages.
+

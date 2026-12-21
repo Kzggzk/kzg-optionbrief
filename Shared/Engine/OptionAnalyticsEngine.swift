@@ -677,6 +677,40 @@ public struct OptionChainSurfaceResult: Codable, Hashable, Sendable {
     }
 }
 
+public struct DeskAggregateMetrics: Sendable, Equatable, Hashable, Codable {
+    public let deskID: String
+    public let matchedCount: Int
+    public let totalVolumeTenK: Double
+    public let totalPremiumMillions: Double
+    public let weightedCPRatio: Double
+    public let warmingCount: Int
+    public let warmingBreadthPct: Double
+    public let topMoverSymbol: String
+    public let topMoverDeltaPct: Double
+
+    public init(
+        deskID: String,
+        matchedCount: Int,
+        totalVolumeTenK: Double,
+        totalPremiumMillions: Double,
+        weightedCPRatio: Double,
+        warmingCount: Int,
+        warmingBreadthPct: Double,
+        topMoverSymbol: String,
+        topMoverDeltaPct: Double
+    ) {
+        self.deskID = deskID
+        self.matchedCount = matchedCount
+        self.totalVolumeTenK = totalVolumeTenK
+        self.totalPremiumMillions = totalPremiumMillions
+        self.weightedCPRatio = weightedCPRatio
+        self.warmingCount = warmingCount
+        self.warmingBreadthPct = warmingBreadthPct
+        self.topMoverSymbol = topMoverSymbol
+        self.topMoverDeltaPct = topMoverDeltaPct
+    }
+}
+
 // MARK: - Option Analytics Engine
 
 public enum OptionAnalyticsEngine: Sendable {
@@ -2265,6 +2299,287 @@ public enum OptionAnalyticsEngine: Sendable {
             isMaxProfitUnlimited: netCallTailSlope > 1e-6,
             isMaxLossUnlimited: netCallTailSlope < -1e-6
         )
+    }
+
+    // MARK: - Watchlist Desk Aggregate Telemetry & Trading Journal Markdown (v1.08)
+
+    public static func deskAggregateMetrics(
+        desk: WatchlistDesk,
+        rows: [DailyOptionTickerRow]
+    ) -> DeskAggregateMetrics {
+        var targetSymbols = Set<String>()
+        targetSymbols.reserveCapacity(desk.symbols.count)
+        for raw in desk.symbols {
+            let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            if clean.isEmpty == false {
+                targetSymbols.insert(clean)
+            }
+        }
+
+        guard targetSymbols.isEmpty == false, rows.isEmpty == false else {
+            return DeskAggregateMetrics(
+                deskID: desk.id,
+                matchedCount: 0,
+                totalVolumeTenK: 0.0,
+                totalPremiumMillions: 0.0,
+                weightedCPRatio: 0.0,
+                warmingCount: 0,
+                warmingBreadthPct: 0.0,
+                topMoverSymbol: "",
+                topMoverDeltaPct: 0.0
+            )
+        }
+
+        var seenMatched = Set<String>()
+        var matched: [DailyOptionTickerRow] = []
+        matched.reserveCapacity(min(targetSymbols.count, rows.count))
+        for row in rows {
+            let sym = row.symbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            guard targetSymbols.contains(sym), seenMatched.insert(sym).inserted else { continue }
+            matched.append(row)
+        }
+
+        guard matched.isEmpty == false else {
+            return DeskAggregateMetrics(
+                deskID: desk.id,
+                matchedCount: 0,
+                totalVolumeTenK: 0.0,
+                totalPremiumMillions: 0.0,
+                weightedCPRatio: 0.0,
+                warmingCount: 0,
+                warmingBreadthPct: 0.0,
+                topMoverSymbol: "",
+                topMoverDeltaPct: 0.0
+            )
+        }
+
+        var totalVol = 0.0
+        var totalPrem = 0.0
+        var weightedCPSum = 0.0
+        var cpWeightTotal = 0.0
+        var simpleCPSum = 0.0
+        var simpleCPCount = 0
+        var warmingCount = 0
+
+        var bestMoverSymbol = ""
+        var bestMoverDelta = 0.0
+        var bestMoverAbsDelta = -1.0
+        var bestMoverVol = -1.0
+
+        for row in matched {
+            let vol = max(0.0, finite(row.volumeTenK))
+            let prem = max(0.0, finite(row.premiumMillions))
+            let delta = finite(row.volDelta20DPct)
+            let absDelta = abs(delta)
+
+            totalVol += vol
+            totalPrem += prem
+
+            if row.cpRatio.isFinite && row.cpRatio >= 0.0 {
+                let safeCP = row.cpRatio
+                simpleCPSum += safeCP
+                simpleCPCount += 1
+                if vol > 0.0 {
+                    weightedCPSum += vol * safeCP
+                    cpWeightTotal += vol
+                }
+            }
+
+            if row.volDelta20DPct.isFinite && row.volDelta20DPct > 0.0 {
+                warmingCount += 1
+            }
+
+            let cleanSym = row.symbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            let isBetterMover: Bool
+            if absDelta > bestMoverAbsDelta + 1e-9 {
+                isBetterMover = true
+            } else if abs(absDelta - bestMoverAbsDelta) <= 1e-9 {
+                if delta > bestMoverDelta + 1e-9 {
+                    isBetterMover = true
+                } else if abs(delta - bestMoverDelta) <= 1e-9 {
+                    if vol > bestMoverVol + 1e-9 {
+                        isBetterMover = true
+                    } else if abs(vol - bestMoverVol) <= 1e-9 {
+                        isBetterMover = bestMoverSymbol.isEmpty || cleanSym < bestMoverSymbol
+                    } else {
+                        isBetterMover = false
+                    }
+                } else {
+                    isBetterMover = false
+                }
+            } else {
+                isBetterMover = false
+            }
+
+            if isBetterMover {
+                bestMoverSymbol = cleanSym
+                bestMoverDelta = delta
+                bestMoverAbsDelta = absDelta
+                bestMoverVol = vol
+            }
+        }
+
+        let weightedCP: Double
+        if cpWeightTotal > 1e-9 {
+            weightedCP = max(0.0, finite(weightedCPSum / cpWeightTotal))
+        } else if simpleCPCount > 0 {
+            weightedCP = max(0.0, finite(simpleCPSum / Double(simpleCPCount)))
+        } else {
+            weightedCP = 0.0
+        }
+
+        let breadthPct = clamped(
+            (Double(warmingCount) / Double(matched.count)) * 100.0,
+            min: 0.0,
+            max: 100.0
+        )
+
+        return DeskAggregateMetrics(
+            deskID: desk.id,
+            matchedCount: matched.count,
+            totalVolumeTenK: max(0.0, finite(totalVol)),
+            totalPremiumMillions: max(0.0, finite(totalPrem)),
+            weightedCPRatio: weightedCP,
+            warmingCount: warmingCount,
+            warmingBreadthPct: breadthPct,
+            topMoverSymbol: bestMoverSymbol,
+            topMoverDeltaPct: finite(bestMoverDelta)
+        )
+    }
+
+    public static func formatTradingJournalMarkdown(
+        snapshot: OptionUniverseSnapshot,
+        notes: [SymbolNote],
+        desks: [WatchlistDesk],
+        languageIsChinese: Bool
+    ) -> String {
+        func sanitizeCell(_ text: String) -> String {
+            text
+                .replacingOccurrences(of: "|", with: "/")
+                .replacingOccurrences(of: "\r\n", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .replacingOccurrences(of: "\r", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        var lines: [String] = []
+        let trimmedDate = snapshot.dateISO.trimmingCharacters(in: .whitespacesAndNewlines)
+        let dateLabel = trimmedDate.isEmpty ? "N/A" : trimmedDate
+
+        let totalVolStr = safeFormatVolumeTenK(snapshot.totalVolumeTenK, isChinese: languageIsChinese)
+        let totalPremStr = safeFormatPremium(billions: snapshot.totalPremiumBillions)
+        let overallCPStr = safeFormatCP(snapshot.overallCPRatio)
+        let vsPrevStr = safeFormatPct(snapshot.volumeVsPrevPct)
+        let vs20DStr = safeFormatPct(snapshot.volumeVs20DPct)
+
+        let idxShare = String(format: "%.1f%%", clamped(snapshot.indexLane.sharePct, min: 0.0, max: 100.0))
+        let etfShare = String(format: "%.1f%%", clamped(snapshot.etfLane.sharePct, min: 0.0, max: 100.0))
+        let stkShare = String(format: "%.1f%%", clamped(snapshot.stockLane.sharePct, min: 0.0, max: 100.0))
+
+        if languageIsChinese {
+            lines.append("# KZG 期权简报 · 交易复盘笔记 (\(dateLabel))")
+            lines.append("")
+            lines.append("> 数据源：\(snapshot.dataSource.titleZH) · 版本：\(snapshot.dataVersionLabel)")
+            lines.append("")
+            lines.append("## 市场总线摘要")
+            lines.append("- **全市场成交量**：\(totalVolStr)（较前日 \(vsPrevStr) · 较20日均 \(vs20DStr)）")
+            lines.append("- **权利金名义金额**：\(totalPremStr) · **全市场 C/P**：\(overallCPStr)")
+            lines.append("- **通道结构**：指数 \(idxShare) (C/P \(safeFormatCP(snapshot.indexLane.cpRatio))) | ETF \(etfShare) (C/P \(safeFormatCP(snapshot.etfLane.cpRatio))) | 个股 \(stkShare) (C/P \(safeFormatCP(snapshot.stockLane.cpRatio)))")
+            let headline = snapshot.digest.headlineZH.trimmingCharacters(in: .whitespacesAndNewlines)
+            if headline.isEmpty == false {
+                lines.append("- **当日定调**：\(headline)")
+            }
+        } else {
+            lines.append("# OptionBrief · Trading Journal (\(dateLabel))")
+            lines.append("")
+            lines.append("> Source: \(snapshot.dataSource.titleEN) · Dataset: \(snapshot.dataVersionLabel)")
+            lines.append("")
+            lines.append("## Session Market Tape")
+            lines.append("- **Total Volume**: \(totalVolStr) (vs Prior \(vsPrevStr) · vs 20D \(vs20DStr))")
+            lines.append("- **Total Premium**: \(totalPremStr) · **Overall C/P**: \(overallCPStr)")
+            lines.append("- **Lane Split**: Index \(idxShare) (C/P \(safeFormatCP(snapshot.indexLane.cpRatio))) | ETF \(etfShare) (C/P \(safeFormatCP(snapshot.etfLane.cpRatio))) | Single Stock \(stkShare) (C/P \(safeFormatCP(snapshot.stockLane.cpRatio)))")
+            let headline = snapshot.digest.headlineEN.trimmingCharacters(in: .whitespacesAndNewlines)
+            if headline.isEmpty == false {
+                lines.append("- **Session Headline**: \(headline)")
+            }
+        }
+
+        // Watchlist Desks Telemetry Summary
+        lines.append("")
+        lines.append(languageIsChinese ? "## 自选观察席位汇总" : "## Watchlist Desks Summary")
+        if desks.isEmpty {
+            lines.append(languageIsChinese ? "_暂无自定义观察席位。_" : "_No custom watchlist desks configured._")
+        } else {
+            if languageIsChinese {
+                lines.append("| 席位 | 匹配标的 | 总成交量 | 总权利金 | 加权 C/P | 升温广度 | 异动领跑 |")
+            } else {
+                lines.append("| Desk | Matched | Total Vol | Premium | Wtd C/P | Warming Breadth | Top Mover |")
+            }
+            lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :--- |")
+
+            let rankedRows = snapshot.allRankedRows
+            for desk in desks {
+                let m = deskAggregateMetrics(desk: desk, rows: rankedRows)
+                let cleanName = sanitizeCell(desk.name)
+                let displayName = cleanName.isEmpty ? (languageIsChinese ? "未命名席位" : "Untitled Desk") : cleanName
+                let volCol = safeFormatVolumeTenK(m.totalVolumeTenK, isChinese: languageIsChinese)
+                let premCol = safeFormatPremium(millions: m.totalPremiumMillions)
+                let cpCol = safeFormatCP(m.weightedCPRatio)
+                let breadthCol = String(format: "%.0f%% (%d/%d)", m.warmingBreadthPct, m.warmingCount, m.matchedCount)
+                let moverCol = m.topMoverSymbol.isEmpty
+                    ? "—"
+                    : "\(m.topMoverSymbol) \(safeFormatPct(m.topMoverDeltaPct))"
+                lines.append("| \(displayName) | \(m.matchedCount)/\(desk.symbols.count) | \(volCol) | \(premCol) | \(cpCol) | \(breadthCol) | \(moverCol) |")
+            }
+        }
+
+        // Symbol Research Notes
+        lines.append("")
+        lines.append(languageIsChinese ? "## 标的个人研究笔记" : "## Symbol Research Notes")
+
+        let validNotes = notes
+            .compactMap { note -> (symbol: String, text: String)? in
+                let sym = note.symbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                let body = note.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard sym.isEmpty == false, body.isEmpty == false else { return nil }
+                return (symbol: sym, text: body)
+            }
+            .sorted { $0.symbol < $1.symbol }
+
+        if validNotes.isEmpty {
+            lines.append(
+                languageIsChinese
+                    ? "_本交易日暂无已保存的标的笔记。可在标的聚焦页或 iPad 右侧透视台记录复盘观点。_"
+                    : "_No saved symbol notes yet. Add thesis notes from any Symbol Focus sheet or the iPad Inspector pane._"
+            )
+        } else {
+            for item in validNotes {
+                if let row = snapshot.row(for: item.symbol) {
+                    let volStr = safeFormatVolumeTenK(row.volumeTenK, isChinese: languageIsChinese)
+                    let premStr = safeFormatPremium(millions: row.premiumMillions)
+                    let cpStr = safeFormatCP(row.cpRatio)
+                    let deltaStr = safeFormatPct(row.volDelta20DPct)
+                    if languageIsChinese {
+                        lines.append("### \(item.symbol) — 成交量 \(volStr) · 权利金 \(premStr) · C/P \(cpStr) · 较20日 \(deltaStr)")
+                    } else {
+                        lines.append("### \(item.symbol) — Vol \(volStr) · Prem \(premStr) · C/P \(cpStr) · 20D \(deltaStr)")
+                    }
+                } else {
+                    lines.append("### \(item.symbol)")
+                }
+                lines.append(item.text)
+                lines.append("")
+            }
+        }
+
+        lines.append("---")
+        lines.append(
+            languageIsChinese
+                ? "_由 OptionBrief（KZG 期权简报）本地生成 · 仅供期权市场微结构研究与复盘记录，不构成投资建议。_"
+                : "_Generated locally by OptionBrief (KZG Option House) · For informational options microstructure research only; not investment advice._"
+        )
+
+        return lines.joined(separator: "\n")
     }
 
     // MARK: - Safe Formatters

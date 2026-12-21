@@ -112,7 +112,7 @@ public struct OptionPalette: Sendable, Equatable {
     public let cardShadow: Color
     public let chartGridline: Color
 
-    /// Editorial Warm Ivory Light Mode (`#F6F3EC` canvas, `#FFFFFF` paper card, `#131820` ink, `#B68834` antique gold).
+    /// Editorial Warm Ivory Light Mode (`#F6F3EC` canvas, `#FFFFFF` paper card, `#131820` ink, `#A97C29` antique gold — WCAG AA verified).
     public static let ivoryLight = OptionPalette(
         isDark: false,
         canvas: Color(hex: 0xF6F3EC),
@@ -131,25 +131,25 @@ public struct OptionPalette: Sendable, Equatable {
         terminalMuted: Color(hex: 0x8E97A8),
         inkPrimary: Color(hex: 0x131820),
         inkSecondary: Color(hex: 0x4E5563),
-        inkMuted: Color(hex: 0x7A818F),
-        accentGold: Color(hex: 0xB68834),
-        accentGoldSoft: Color(hex: 0x9A7128),
+        inkMuted: Color(hex: 0x636A78),
+        accentGold: Color(hex: 0xA97C29),
+        accentGoldSoft: Color(hex: 0x8A631D),
         accentGoldInk: Color(hex: 0x131820),
-        bullishTerracotta: Color(hex: 0xC95232),
+        bullishTerracotta: Color(hex: 0xB84526),
         bullishTint: Color(hex: 0xFCF5F2),
         bearishCobalt: Color(hex: 0x3B638C),
         bearishTint: Color(hex: 0xF3F6FA),
-        positiveEmerald: Color(hex: 0x2E7D5B),
-        warningAmber: Color(hex: 0xB68834),
+        positiveEmerald: Color(hex: 0x267553),
+        warningAmber: Color(hex: 0xA97C29),
         negativeCrimson: Color(hex: 0xB83B32),
         hairline: Color(hex: 0x131820, alpha: 0.10),
         hairlineStrong: Color(hex: 0x131820, alpha: 0.18),
-        goldHairline: Color(hex: 0xB68834, alpha: 0.36),
+        goldHairline: Color(hex: 0xA97C29, alpha: 0.36),
         cardShadow: Color(hex: 0x131820, alpha: 0.05),
         chartGridline: Color(hex: 0x131820, alpha: 0.08)
     )
 
-    /// Calibrated Obsidian Velvet Dark Mode (`#0C0F15` canvas, `#131822` card, `#1B2230` surface 2, `#F4F0E8` ivory ink, `#D8A84E` champagne gold).
+    /// Calibrated Obsidian Velvet Dark Mode (`#0C0F15` canvas, `#131822` card, `#1B2230` surface 2, `#F4F0E8` ivory ink, `#D8A84E` champagne gold — WCAG AA verified).
     public static let obsidianDark = OptionPalette(
         isDark: true,
         canvas: Color(hex: 0x0C0F15),
@@ -158,7 +158,7 @@ public struct OptionPalette: Sendable, Equatable {
         surfaceSubtle: Color(hex: 0x232C3D),
         mastheadBackground: Color(hex: 0x0E121A),
         mastheadForeground: Color(hex: 0xF4F0E8),
-        mastheadMuted: Color(hex: 0x8C95A6),
+        mastheadMuted: Color(hex: 0x949DAE),
         heroInkSurface: Color(hex: 0x10151F),
         heroInkText: Color(hex: 0xF4F0E8),
         heroInkMuted: Color(hex: 0x9CA4B2),
@@ -168,13 +168,13 @@ public struct OptionPalette: Sendable, Equatable {
         terminalMuted: Color(hex: 0x8E97A8),
         inkPrimary: Color(hex: 0xF4F0E8),
         inkSecondary: Color(hex: 0x9CA4B2),
-        inkMuted: Color(hex: 0x697282),
+        inkMuted: Color(hex: 0x858E9E),
         accentGold: Color(hex: 0xD8A84E),
         accentGoldSoft: Color(hex: 0xB88B3A),
         accentGoldInk: Color(hex: 0x0C0F15),
-        bullishTerracotta: Color(hex: 0xE06B47),
+        bullishTerracotta: Color(hex: 0xE3724E),
         bullishTint: Color(hex: 0x261816),
-        bearishCobalt: Color(hex: 0x5B8FC4),
+        bearishCobalt: Color(hex: 0x679BD0),
         bearishTint: Color(hex: 0x141E2B),
         positiveEmerald: Color(hex: 0x3FB07E),
         warningAmber: Color(hex: 0xD8A84E),
@@ -275,14 +275,14 @@ public enum OptionTheme: Sendable {
     public static let surfaceSubtle = adaptiveColor(lightHex: 0xE7E2D6, darkHex: 0x232C3D)
     public static let inkPrimary = adaptiveColor(lightHex: 0x131820, darkHex: 0xF4F0E8)
     public static let inkSecondary = adaptiveColor(lightHex: 0x4E5563, darkHex: 0x9CA4B2)
-    public static let inkMuted = adaptiveColor(lightHex: 0x7A818F, darkHex: 0x697282)
-    public static let accentGold = adaptiveColor(lightHex: 0xB68834, darkHex: 0xD8A84E)
-    public static let bullishTerracotta = adaptiveColor(lightHex: 0xC95232, darkHex: 0xE06B47)
-    public static let bearishCobalt = adaptiveColor(lightHex: 0x3B638C, darkHex: 0x5B8FC4)
-    public static let positiveEmerald = adaptiveColor(lightHex: 0x2E7D5B, darkHex: 0x3FB07E)
+    public static let inkMuted = adaptiveColor(lightHex: 0x636A78, darkHex: 0x858E9E)
+    public static let accentGold = adaptiveColor(lightHex: 0xA97C29, darkHex: 0xD8A84E)
+    public static let bullishTerracotta = adaptiveColor(lightHex: 0xB84526, darkHex: 0xE3724E)
+    public static let bearishCobalt = adaptiveColor(lightHex: 0x3B638C, darkHex: 0x679BD0)
+    public static let positiveEmerald = adaptiveColor(lightHex: 0x267553, darkHex: 0x3FB07E)
     public static let hairline = adaptiveColor(lightHex: 0x131820, darkHex: 0xF4F0E8, lightAlpha: 0.10, darkAlpha: 0.09)
     public static let hairlineStrong = adaptiveColor(lightHex: 0x131820, darkHex: 0xF4F0E8, lightAlpha: 0.18, darkAlpha: 0.16)
-    public static let goldHairline = adaptiveColor(lightHex: 0xB68834, darkHex: 0xD8A84E, lightAlpha: 0.36, darkAlpha: 0.34)
+    public static let goldHairline = adaptiveColor(lightHex: 0xA97C29, darkHex: 0xD8A84E, lightAlpha: 0.36, darkAlpha: 0.34)
     public static let chartGridline = adaptiveColor(lightHex: 0x131820, darkHex: 0xF4F0E8, lightAlpha: 0.08, darkAlpha: 0.08)
 
     // Fixed Archival Sheet Tokens (for PNG / PDF Daily Sheet Export)
@@ -515,9 +515,9 @@ public struct EditorialBadge: View {
         switch tone {
         case .neutral: return palette.surfaceElevated
         case .gold: return palette.accentGold.opacity(palette.isDark ? 0.16 : 0.13)
-        case .bullish: return palette.bullishTerracotta.opacity(palette.isDark ? 0.18 : 0.11)
-        case .bearish: return palette.bearishCobalt.opacity(palette.isDark ? 0.20 : 0.11)
-        case .positive: return palette.positiveEmerald.opacity(palette.isDark ? 0.18 : 0.12)
+        case .bullish: return palette.bullishTerracotta.opacity(palette.isDark ? 0.16 : 0.11)
+        case .bearish: return palette.bearishCobalt.opacity(palette.isDark ? 0.16 : 0.11)
+        case .positive: return palette.positiveEmerald.opacity(palette.isDark ? 0.16 : 0.12)
         case .outlined: return .clear
         }
     }
@@ -687,7 +687,7 @@ public enum HeatColorScale: Sendable {
         0xD5E1EC,
         0xB2C8DC,
         0x84A6C5,
-        0x527DA6,
+        0x48749D,
         0x264F77
     ]
 

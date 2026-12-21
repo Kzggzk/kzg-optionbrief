@@ -103,6 +103,9 @@ public struct DailyReportView: View {
             searchAndResetRow
             laneFilterStrip
             watchlistDeskStrip
+            if let desk = viewModel.activeDesk {
+                activeDeskTelemetryRibbon(desk: desk)
+            }
             HairlineDivider(isGold: true)
             digestTakeawayBullets
         }
@@ -433,6 +436,245 @@ public struct DailyReportView: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(identifier)
+    }
+
+    private func activeDeskTelemetryRibbon(desk: WatchlistDesk) -> some View {
+        let metrics = viewModel.deskAggregateMetrics(for: desk)
+        let goldAccent = palette.isDark ? palette.accentGold : palette.accentGoldSoft
+        let volText = OptionAnalyticsEngine.safeFormatVolumeTenK(metrics.totalVolumeTenK, isChinese: isChinese)
+        let premText = OptionAnalyticsEngine.safeFormatPremium(millions: metrics.totalPremiumMillions)
+        let cpText = OptionAnalyticsEngine.safeFormatCP(metrics.weightedCPRatio)
+        let cpColor = HeatColorScale.cpRatioAccent(cpRatio: metrics.weightedCPRatio, palette: palette)
+        let breadthPctText = OptionAnalyticsEngine.safeFormatPct(
+            metrics.warmingBreadthPct,
+            decimals: 0,
+            showPlus: false
+        )
+        let breadthColor = metrics.warmingBreadthPct >= 50.0
+            ? palette.bullishTerracotta
+            : palette.bearishCobalt
+        let hasTopMover = metrics.topMoverSymbol.isEmpty == false
+        let topMoverDeltaText = OptionAnalyticsEngine.safeFormatPct(metrics.topMoverDeltaPct)
+        let topMoverColor = metrics.topMoverDeltaPct >= 0.0
+            ? palette.bullishTerracotta
+            : palette.bearishCobalt
+
+        return HStack(spacing: 0) {
+            Rectangle()
+                .fill(palette.accentGold)
+                .frame(width: OptionTheme.accentRailWidth)
+
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(alignment: .center, spacing: 6) {
+                    Image(systemName: desk.iconName)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(palette.accentGold)
+
+                    Text(desk.name)
+                        .font(OptionTypography.cardTitle)
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+
+                    EditorialBadge(
+                        "\(metrics.matchedCount)/\(desk.symbols.count) \(L10n.t("活跃", "Active", lang))",
+                        tone: .gold,
+                        isMonospaced: true
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+
+                    Spacer(minLength: 4)
+
+                    Button {
+                        HapticsManager.shared.playFilterToggle()
+                        withAnimation(snappyAnimation) {
+                            viewModel.activeDeskFilterID = nil
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .bold))
+                            Text(L10n.t("退出", "Clear", lang))
+                                .font(OptionTypography.micro)
+                        }
+                        .foregroundStyle(palette.inkSecondary)
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 28)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(palette.card)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(palette.hairline, lineWidth: 0.8)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("report_active_desk_clear_btn")
+                }
+
+                if isRegularWidth {
+                    HStack(spacing: 8) {
+                        deskTelemetryCell(
+                            label: L10n.t("台面总成交", "Desk Total Vol", lang),
+                            value: volText,
+                            valueColor: palette.inkPrimary
+                        )
+                        deskTelemetryCell(
+                            label: L10n.t("台面权利金", "Desk Premium", lang),
+                            value: premText,
+                            valueColor: goldAccent
+                        )
+                        deskTelemetryCell(
+                            label: L10n.t("加权 C/P", "Weighted CP", lang),
+                            value: cpText,
+                            valueColor: cpColor
+                        )
+                        deskTelemetryCell(
+                            label: L10n.t("升温广度", "Warming Breadth", lang),
+                            value: "\(breadthPctText) · \(metrics.warmingCount)/\(metrics.matchedCount)",
+                            valueColor: breadthColor
+                        )
+                        deskTopMoverCell(
+                            symbol: metrics.topMoverSymbol,
+                            deltaText: topMoverDeltaText,
+                            hasTopMover: hasTopMover,
+                            deltaColor: topMoverColor
+                        )
+                    }
+                } else {
+                    VStack(spacing: 6) {
+                        HStack(spacing: 6) {
+                            deskTelemetryCell(
+                                label: L10n.t("台面总成交", "Desk Total Vol", lang),
+                                value: volText,
+                                valueColor: palette.inkPrimary
+                            )
+                            deskTelemetryCell(
+                                label: L10n.t("台面权利金", "Desk Premium", lang),
+                                value: premText,
+                                valueColor: goldAccent
+                            )
+                            deskTelemetryCell(
+                                label: L10n.t("加权 C/P", "Weighted CP", lang),
+                                value: cpText,
+                                valueColor: cpColor
+                            )
+                        }
+                        HStack(spacing: 6) {
+                            deskTelemetryCell(
+                                label: L10n.t("升温广度", "Warming Breadth", lang),
+                                value: "\(breadthPctText) (\(metrics.warmingCount)/\(metrics.matchedCount))",
+                                valueColor: breadthColor
+                            )
+                            deskTopMoverCell(
+                                symbol: metrics.topMoverSymbol,
+                                deltaText: topMoverDeltaText,
+                                hasTopMover: hasTopMover,
+                                deltaColor: topMoverColor
+                            )
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(palette.surfaceElevated.opacity(palette.isDark ? 0.88 : 0.82))
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(palette.goldHairline, lineWidth: 1)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("report_active_desk_summary")
+    }
+
+    private func deskTelemetryCell(
+        label: String,
+        value: String,
+        valueColor: Color
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(OptionTypography.micro)
+                .foregroundStyle(palette.inkMuted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+            Text(value)
+                .font(OptionTypography.monoTableBold)
+                .optionTabularDigits()
+                .foregroundStyle(valueColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(palette.card)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(palette.hairline, lineWidth: 0.75)
+        )
+    }
+
+    private func deskTopMoverCell(
+        symbol: String,
+        deltaText: String,
+        hasTopMover: Bool,
+        deltaColor: Color
+    ) -> some View {
+        Button {
+            guard hasTopMover else { return }
+            HapticsManager.shared.playSelection()
+            viewModel.focusSymbol(symbol, openSheet: true)
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.t("领动标的", "Top Mover", lang))
+                    .font(OptionTypography.micro)
+                    .foregroundStyle(palette.inkMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+                HStack(spacing: 4) {
+                    if hasTopMover {
+                        Text(symbol)
+                            .font(OptionTypography.monoTableBold)
+                            .foregroundStyle(palette.inkPrimary)
+                            .lineLimit(1)
+                        Text(deltaText)
+                            .font(OptionTypography.monoTableBold)
+                            .optionTabularDigits()
+                            .foregroundStyle(deltaColor)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.76)
+                    } else {
+                        Text("—")
+                            .font(OptionTypography.monoTableBold)
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(palette.card)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(hasTopMover ? palette.goldHairline : palette.hairline, lineWidth: 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(hasTopMover == false)
+        .accessibilityIdentifier("report_active_desk_top_mover_btn")
     }
 
     private var digestTakeawayBullets: some View {

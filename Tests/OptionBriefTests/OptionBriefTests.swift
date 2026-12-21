@@ -3033,14 +3033,14 @@ final class OptionBriefTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(mixedProfile.last).avg20DCumulativePct, 100.0, accuracy: 1e-9)
     }
 
-    // MARK: 8F. Changelog Progression (Updated for Wave B v1.06)
+    // MARK: 8F. Changelog Progression (Updated for Launch Wave C v1.10)
 
     func testDefaultChangelogV103ProgressionAndBilingualCompleteness() {
         let log = EmbeddedOptionBaseline.defaultChangelog()
-        XCTAssertEqual(log.count, 7)
-        XCTAssertEqual(log.map(\.version), ["1.06", "1.05", "1.04", "1.03", "1.02", "1.01", "1.00"])
-        XCTAssertEqual(log.map(\.id), ["v1.06", "v1.05", "v1.04", "v1.03", "v1.02", "v1.01", "v1.00"])
-        XCTAssertEqual(Set(log.map(\.id)).count, 7)
+        XCTAssertEqual(log.count, 11)
+        XCTAssertEqual(log.map(\.version), ["1.10", "1.09", "1.08", "1.07", "1.06", "1.05", "1.04", "1.03", "1.02", "1.01", "1.00"])
+        XCTAssertEqual(log.map(\.id), ["v1.10", "v1.09", "v1.08", "v1.07", "v1.06", "v1.05", "v1.04", "v1.03", "v1.02", "v1.01", "v1.00"])
+        XCTAssertEqual(Set(log.map(\.id)).count, 11)
 
         for entry in log {
             XCTAssertFalse(entry.dateISO.isEmpty)
@@ -3059,8 +3059,8 @@ final class OptionBriefTests: XCTestCase {
         let (vm, suite) = try Self.makeTestViewModel()
         defer { Self.cleanupDefaults(suite) }
 
-        XCTAssertEqual(vm.changelog.count, 7)
-        XCTAssertEqual(vm.changelog.first?.version, "1.06")
+        XCTAssertEqual(vm.changelog.count, 11)
+        XCTAssertEqual(vm.changelog.first?.version, "1.10")
         XCTAssertTrue(vm.changelog.contains(where: { $0.version == "1.03" }))
         XCTAssertEqual(vm.changelog.last?.version, "1.00")
     }
@@ -3671,9 +3671,9 @@ final class OptionBriefTests: XCTestCase {
 
     func testDefaultChangelogV106SevenEntriesNewestFirstBilingual() throws {
         let log = EmbeddedOptionBaseline.defaultChangelog()
-        XCTAssertEqual(log.count, 7)
-        XCTAssertEqual(log.map(\.version), ["1.06", "1.05", "1.04", "1.03", "1.02", "1.01", "1.00"])
-        XCTAssertEqual(log.map(\.id), ["v1.06", "v1.05", "v1.04", "v1.03", "v1.02", "v1.01", "v1.00"])
+        XCTAssertEqual(log.count, 11)
+        XCTAssertEqual(log.map(\.version), ["1.10", "1.09", "1.08", "1.07", "1.06", "1.05", "1.04", "1.03", "1.02", "1.01", "1.00"])
+        XCTAssertEqual(log.map(\.id), ["v1.10", "v1.09", "v1.08", "v1.07", "v1.06", "v1.05", "v1.04", "v1.03", "v1.02", "v1.01", "v1.00"])
 
         let v106 = try XCTUnwrap(log.first(where: { $0.version == "1.06" }))
         let v105 = try XCTUnwrap(log.first(where: { $0.version == "1.05" }))
@@ -3692,8 +3692,9 @@ final class OptionBriefTests: XCTestCase {
         let (vm, suite) = try Self.makeTestViewModel()
         defer { Self.cleanupDefaults(suite) }
 
-        XCTAssertEqual(vm.changelog.count, 7)
-        XCTAssertEqual(vm.changelog.first?.version, "1.06")
+        XCTAssertEqual(vm.changelog.count, 11)
+        XCTAssertEqual(vm.changelog.first?.version, "1.10")
+        XCTAssertTrue(vm.changelog.contains(where: { $0.version == "1.06" }))
         XCTAssertEqual(vm.changelog.last?.version, "1.00")
 
         let chain = vm.optionChain(for: vm.focusedSymbol)
@@ -3711,7 +3712,835 @@ final class OptionBriefTests: XCTestCase {
         XCTAssertEqual(scenario.points.count, 64)
         XCTAssertTrue(scenario.netDelta.isFinite && scenario.netVega.isFinite)
     }
+
+    // MARK: - 10. Wave C (v1.07–v1.10) Desk Telemetry, Trading Journal, Deep Links, Widget Sync & v1.10 Changelog Tests
+
+    // MARK: 10A. Desk Aggregate Metrics (`OptionAnalyticsEngine.deskAggregateMetrics`)
+
+    func testDeskAggregateMetricsCanonicalFourDefaultDesksExactValues() throws {
+        let snap = EmbeddedOptionBaseline.defaultSnapshot()
+        let desks = OptionUserStore.defaultDesks()
+        XCTAssertEqual(desks.count, 4)
+
+        let core = try XCTUnwrap(desks.first(where: { $0.id == "desk-core-indices" }))
+        let coreMetrics = OptionAnalyticsEngine.deskAggregateMetrics(desk: core, rows: snap.allRankedRows)
+        XCTAssertEqual(coreMetrics.deskID, "desk-core-indices")
+        XCTAssertEqual(coreMetrics.matchedCount, 3)
+        XCTAssertEqual(coreMetrics.totalVolumeTenK, 2797.7, accuracy: 0.05)
+        XCTAssertEqual(coreMetrics.totalPremiumMillions, 7065.8, accuracy: 0.1)
+        XCTAssertEqual(coreMetrics.weightedCPRatio, 1.2134, accuracy: 0.002)
+        XCTAssertEqual(coreMetrics.warmingCount, 3)
+        XCTAssertEqual(coreMetrics.warmingBreadthPct, 100.0, accuracy: 0.01)
+        XCTAssertEqual(coreMetrics.topMoverSymbol, "SPY")
+        XCTAssertEqual(coreMetrics.topMoverDeltaPct, 36.3, accuracy: 0.05)
+
+        let semis = try XCTUnwrap(desks.first(where: { $0.id == "desk-ai-semis" }))
+        let semisMetrics = OptionAnalyticsEngine.deskAggregateMetrics(desk: semis, rows: snap.allRankedRows)
+        XCTAssertEqual(semisMetrics.matchedCount, 8)
+        XCTAssertEqual(semisMetrics.totalVolumeTenK, 1252.7, accuracy: 0.05)
+        XCTAssertEqual(semisMetrics.totalPremiumMillions, 8353.7, accuracy: 0.1)
+        XCTAssertEqual(semisMetrics.weightedCPRatio, 2.1023, accuracy: 0.002)
+        XCTAssertEqual(semisMetrics.warmingCount, 8)
+        XCTAssertEqual(semisMetrics.warmingBreadthPct, 100.0, accuracy: 0.01)
+        XCTAssertEqual(semisMetrics.topMoverSymbol, "MU")
+        XCTAssertEqual(semisMetrics.topMoverDeltaPct, 144.5, accuracy: 0.05)
+
+        let highBeta = try XCTUnwrap(desks.first(where: { $0.id == "desk-high-beta" }))
+        let betaMetrics = OptionAnalyticsEngine.deskAggregateMetrics(desk: highBeta, rows: snap.allRankedRows)
+        XCTAssertEqual(betaMetrics.matchedCount, 7)
+        XCTAssertEqual(betaMetrics.totalVolumeTenK, 752.1, accuracy: 0.05)
+        XCTAssertEqual(betaMetrics.totalPremiumMillions, 4061.1, accuracy: 0.1)
+        XCTAssertEqual(betaMetrics.weightedCPRatio, 2.5699, accuracy: 0.002)
+        XCTAssertEqual(betaMetrics.warmingCount, 6)
+        XCTAssertEqual(betaMetrics.warmingBreadthPct, (6.0 / 7.0) * 100.0, accuracy: 0.05)
+        XCTAssertEqual(betaMetrics.topMoverSymbol, "RIOT")
+        XCTAssertEqual(betaMetrics.topMoverDeltaPct, 153.9, accuracy: 0.05)
+
+        let macro = try XCTUnwrap(desks.first(where: { $0.id == "desk-macro-commodities" }))
+        let macroMetrics = OptionAnalyticsEngine.deskAggregateMetrics(desk: macro, rows: snap.allRankedRows)
+        XCTAssertEqual(macroMetrics.matchedCount, 6)
+        XCTAssertEqual(macroMetrics.totalVolumeTenK, 234.2, accuracy: 0.05)
+        XCTAssertEqual(macroMetrics.totalPremiumMillions, 1233.2, accuracy: 0.1)
+        XCTAssertEqual(macroMetrics.weightedCPRatio, 2.8171, accuracy: 0.002)
+        XCTAssertEqual(macroMetrics.warmingCount, 3)
+        XCTAssertEqual(macroMetrics.warmingBreadthPct, 50.0, accuracy: 0.05)
+        XCTAssertEqual(macroMetrics.topMoverSymbol, "XLE")
+        XCTAssertEqual(macroMetrics.topMoverDeltaPct, 190.9, accuracy: 0.05)
+    }
+
+    func testDeskAggregateMetricsCoreIndicesWithAllKnownRowsIncludesSPXWAndVIX() throws {
+        let snap = EmbeddedOptionBaseline.defaultSnapshot()
+        let core = try XCTUnwrap(OptionUserStore.defaultDesks().first(where: { $0.id == "desk-core-indices" }))
+        let metrics = OptionAnalyticsEngine.deskAggregateMetrics(desk: core, rows: snap.allKnownRows)
+
+        XCTAssertEqual(metrics.matchedCount, 5)
+        XCTAssertEqual(metrics.warmingCount, 5)
+        XCTAssertEqual(metrics.warmingBreadthPct, 100.0, accuracy: 0.01)
+        XCTAssertEqual(metrics.topMoverSymbol, "VIX")
+        XCTAssertEqual(metrics.topMoverDeltaPct, 44.2, accuracy: 0.05)
+        XCTAssertGreaterThan(metrics.totalPremiumMillions, 20_000.0)
+    }
+
+    func testDeskAggregateMetricsExactWeightedCPAndBreadthArithmetic() {
+        let desk = WatchlistDesk(id: "d-math", name: "Math Desk", symbols: ["AAA", "BBB", "CCC"])
+        let rows = [
+            makeSyntheticRow(symbol: "AAA", volumeTenK: 100.0, premiumMillions: 50.0, cpRatio: 1.0, volDelta20DPct: 25.0),
+            makeSyntheticRow(symbol: "BBB", volumeTenK: 300.0, premiumMillions: 150.0, cpRatio: 3.0, volDelta20DPct: 60.0),
+            makeSyntheticRow(symbol: "CCC", volumeTenK: 100.0, premiumMillions: 40.0, cpRatio: 2.0, volDelta20DPct: -15.0)
+        ]
+        let m = OptionAnalyticsEngine.deskAggregateMetrics(desk: desk, rows: rows)
+        XCTAssertEqual(m.deskID, "d-math")
+        XCTAssertEqual(m.matchedCount, 3)
+        XCTAssertEqual(m.totalVolumeTenK, 500.0, accuracy: 1e-6)
+        XCTAssertEqual(m.totalPremiumMillions, 240.0, accuracy: 1e-6)
+        // (100*1 + 300*3 + 100*2) / 500 = 1200 / 500 = 2.40
+        XCTAssertEqual(m.weightedCPRatio, 2.40, accuracy: 1e-6)
+        XCTAssertEqual(m.warmingCount, 2)
+        XCTAssertEqual(m.warmingBreadthPct, (2.0 / 3.0) * 100.0, accuracy: 1e-4)
+        XCTAssertEqual(m.topMoverSymbol, "BBB")
+        XCTAssertEqual(m.topMoverDeltaPct, 60.0, accuracy: 1e-6)
+    }
+
+    func testDeskAggregateMetricsEmptyDeskSymbolsReturnsZeroedFiniteStruct() {
+        let emptyDesk = WatchlistDesk(id: "desk-empty", name: "Empty", symbols: [])
+        let snap = EmbeddedOptionBaseline.defaultSnapshot()
+        let m = OptionAnalyticsEngine.deskAggregateMetrics(desk: emptyDesk, rows: snap.allRankedRows)
+
+        XCTAssertEqual(m.deskID, "desk-empty")
+        XCTAssertEqual(m.matchedCount, 0)
+        XCTAssertEqual(m.totalVolumeTenK, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(m.totalPremiumMillions, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(m.weightedCPRatio, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(m.warmingCount, 0)
+        XCTAssertEqual(m.warmingBreadthPct, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(m.topMoverSymbol, "")
+        XCTAssertEqual(m.topMoverDeltaPct, 0.0, accuracy: 1e-9)
+    }
+
+    func testDeskAggregateMetricsEmptyRowsArrayReturnsZeroedFiniteStruct() {
+        let desk = WatchlistDesk(id: "desk-norows", name: "No Rows", symbols: ["NVDA", "SPY"])
+        let m = OptionAnalyticsEngine.deskAggregateMetrics(desk: desk, rows: [])
+
+        XCTAssertEqual(m.deskID, "desk-norows")
+        XCTAssertEqual(m.matchedCount, 0)
+        XCTAssertEqual(m.totalVolumeTenK, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(m.totalPremiumMillions, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(m.weightedCPRatio, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(m.topMoverSymbol, "")
+    }
+
+    func testDeskAggregateMetricsMissingAndUnknownSymbolsReturnsZeroedStruct() {
+        let desk = WatchlistDesk(id: "desk-missing", name: "Unknowns", symbols: ["ZZZZ", "NOPE1", "   "])
+        let m = OptionAnalyticsEngine.deskAggregateMetrics(desk: desk, rows: EmbeddedOptionBaseline.defaultSnapshot().allRankedRows)
+
+        XCTAssertEqual(m.deskID, "desk-missing")
+        XCTAssertEqual(m.matchedCount, 0)
+        XCTAssertEqual(m.warmingCount, 0)
+        XCTAssertEqual(m.warmingBreadthPct, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(m.topMoverSymbol, "")
+        XCTAssertEqual(m.topMoverDeltaPct, 0.0, accuracy: 1e-9)
+    }
+
+    func testDeskAggregateMetricsPartialMatchWhitespaceCaseInsensitiveAndDedup() {
+        let desk = WatchlistDesk(id: "desk-clean", name: "Mixed", symbols: [" nvda ", "NVDA", "mu", "MISSING"])
+        let r1 = makeSyntheticRow(symbol: "NVDA", volumeTenK: 200.0, premiumMillions: 800.0, cpRatio: 2.0, volDelta20DPct: 30.0)
+        let r1Dup = makeSyntheticRow(symbol: "nvda", volumeTenK: 999.0, premiumMillions: 999.0, cpRatio: 9.0, volDelta20DPct: 999.0)
+        let r2 = makeSyntheticRow(symbol: "MU", volumeTenK: 100.0, premiumMillions: 400.0, cpRatio: 1.4, volDelta20DPct: 80.0)
+        let m = OptionAnalyticsEngine.deskAggregateMetrics(desk: desk, rows: [r1, r1Dup, r2])
+
+        XCTAssertEqual(m.matchedCount, 2)
+        XCTAssertEqual(m.totalVolumeTenK, 300.0, accuracy: 1e-6)
+        XCTAssertEqual(m.totalPremiumMillions, 1200.0, accuracy: 1e-6)
+        XCTAssertEqual(m.weightedCPRatio, (200.0 * 2.0 + 100.0 * 1.4) / 300.0, accuracy: 1e-6)
+        XCTAssertEqual(m.topMoverSymbol, "MU")
+        XCTAssertEqual(m.topMoverDeltaPct, 80.0, accuracy: 1e-6)
+    }
+
+    func testDeskAggregateMetricsCoolingOnlyDeskPreservesNegativeTopMover() {
+        let desk = WatchlistDesk(id: "desk-cool", name: "Cooling", symbols: ["A", "B", "C"])
+        let rows = [
+            makeSyntheticRow(symbol: "A", volumeTenK: 50.0, premiumMillions: 100.0, cpRatio: 0.9, volDelta20DPct: -12.5),
+            makeSyntheticRow(symbol: "B", volumeTenK: 80.0, premiumMillions: 150.0, cpRatio: 0.7, volDelta20DPct: -54.2),
+            makeSyntheticRow(symbol: "C", volumeTenK: 40.0, premiumMillions: 60.0, cpRatio: 1.1, volDelta20DPct: -3.1)
+        ]
+        let m = OptionAnalyticsEngine.deskAggregateMetrics(desk: desk, rows: rows)
+
+        XCTAssertEqual(m.matchedCount, 3)
+        XCTAssertEqual(m.warmingCount, 0)
+        XCTAssertEqual(m.warmingBreadthPct, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(m.topMoverSymbol, "B")
+        XCTAssertEqual(m.topMoverDeltaPct, -54.2, accuracy: 1e-6)
+    }
+
+    func testDeskAggregateMetricsZeroVolumeFallbackWeightedCPAndSingleRowBoundary() {
+        let zeroVolDesk = WatchlistDesk(id: "desk-zvol", name: "Zero Vol", symbols: ["Z1", "Z2"])
+        let zeroRows = [
+            makeSyntheticRow(symbol: "Z1", volumeTenK: 0.0, premiumMillions: 0.0, cpRatio: 1.20, volDelta20DPct: 0.0),
+            makeSyntheticRow(symbol: "Z2", volumeTenK: 0.0, premiumMillions: 0.0, cpRatio: 2.00, volDelta20DPct: 10.0)
+        ]
+        let zMetrics = OptionAnalyticsEngine.deskAggregateMetrics(desk: zeroVolDesk, rows: zeroRows)
+        XCTAssertEqual(zMetrics.matchedCount, 2)
+        XCTAssertEqual(zMetrics.weightedCPRatio, 1.60, accuracy: 1e-6)
+        XCTAssertEqual(zMetrics.warmingCount, 1)
+        XCTAssertEqual(zMetrics.warmingBreadthPct, 50.0, accuracy: 1e-6)
+
+        let singleDesk = WatchlistDesk(id: "desk-one", name: "Single", symbols: ["ONE"])
+        let warmOne = OptionAnalyticsEngine.deskAggregateMetrics(
+            desk: singleDesk,
+            rows: [makeSyntheticRow(symbol: "ONE", volDelta20DPct: 5.0)]
+        )
+        XCTAssertEqual(warmOne.warmingBreadthPct, 100.0, accuracy: 1e-6)
+
+        let flatOne = OptionAnalyticsEngine.deskAggregateMetrics(
+            desk: singleDesk,
+            rows: [makeSyntheticRow(symbol: "ONE", volDelta20DPct: 0.0)]
+        )
+        XCTAssertEqual(flatOne.warmingCount, 0)
+        XCTAssertEqual(flatOne.warmingBreadthPct, 0.0, accuracy: 1e-6)
+    }
+
+    func testDeskAggregateMetricsNaNInfinityGuardsAndCodableEquatable() throws {
+        let desk = WatchlistDesk(id: "desk-nan", name: "NaN Guard", symbols: ["BAD", "GOOD"])
+        let rows = [
+            makeSyntheticRow(
+                symbol: "BAD",
+                volumeTenK: .nan,
+                premiumMillions: .infinity,
+                cpRatio: .nan,
+                volDelta20DPct: -.infinity
+            ),
+            makeSyntheticRow(
+                symbol: "GOOD",
+                volumeTenK: 120.0,
+                premiumMillions: 310.0,
+                cpRatio: 1.75,
+                volDelta20DPct: 42.5
+            )
+        ]
+        let m = OptionAnalyticsEngine.deskAggregateMetrics(desk: desk, rows: rows)
+
+        XCTAssertEqual(m.matchedCount, 2)
+        XCTAssertTrue(m.totalVolumeTenK.isFinite && m.totalVolumeTenK >= 0.0)
+        XCTAssertTrue(m.totalPremiumMillions.isFinite && m.totalPremiumMillions >= 0.0)
+        XCTAssertTrue(m.weightedCPRatio.isFinite && m.weightedCPRatio >= 0.0)
+        XCTAssertTrue(m.warmingBreadthPct.isFinite && m.warmingBreadthPct >= 0.0 && m.warmingBreadthPct <= 100.0)
+        XCTAssertTrue(m.topMoverDeltaPct.isFinite)
+        XCTAssertEqual(m.totalVolumeTenK, 120.0, accuracy: 1e-6)
+        XCTAssertEqual(m.totalPremiumMillions, 310.0, accuracy: 1e-6)
+        XCTAssertEqual(m.weightedCPRatio, 1.75, accuracy: 1e-6)
+        XCTAssertEqual(m.topMoverSymbol, "GOOD")
+        XCTAssertEqual(m.topMoverDeltaPct, 42.5, accuracy: 1e-6)
+
+        let encoded = try JSONEncoder().encode(m)
+        let decoded = try JSONDecoder().decode(DeskAggregateMetrics.self, from: encoded)
+        XCTAssertEqual(decoded, m)
+    }
+
+    // MARK: 10B. Trading Journal Markdown (`OptionAnalyticsEngine.formatTradingJournalMarkdown`)
+
+    func testTradingJournalMarkdownZHWithNotesAndDesksCompleteStructure() {
+        let snap = EmbeddedOptionBaseline.defaultSnapshot()
+        let desks = OptionUserStore.defaultDesks()
+        let notes = [
+            SymbolNote(symbol: "NVDA", text: "关注 140 Call 0DTE 放量与做市商 Gamma 墙支撑。"),
+            SymbolNote(symbol: "XLE", text: "能源板块权利金放量 +1790%，跟踪跨周延续性。")
+        ]
+        let md = OptionAnalyticsEngine.formatTradingJournalMarkdown(
+            snapshot: snap,
+            notes: notes,
+            desks: desks,
+            languageIsChinese: true
+        )
+
+        XCTAssertTrue(md.contains("# KZG 期权简报 · 交易复盘笔记 (2026-12-18)"))
+        XCTAssertTrue(md.contains("## 市场总线摘要"))
+        XCTAssertTrue(md.contains("8,575.8万"))
+        XCTAssertTrue(md.contains("$57.2B"))
+        XCTAssertTrue(md.contains("1.55"))
+        XCTAssertTrue(md.contains("## 自选观察席位汇总"))
+        XCTAssertTrue(md.contains("| 席位 | 匹配标的 | 总成交量 | 总权利金 | 加权 C/P | 升温广度 | 异动领跑 |"))
+        XCTAssertTrue(md.contains("Core Indices"))
+        XCTAssertTrue(md.contains("AI & Semis"))
+        XCTAssertTrue(md.contains("## 标的个人研究笔记"))
+        XCTAssertTrue(md.contains("### NVDA — 成交量"))
+        XCTAssertTrue(md.contains("关注 140 Call 0DTE 放量与做市商 Gamma 墙支撑。"))
+        XCTAssertTrue(md.contains("### XLE — 成交量"))
+        XCTAssertTrue(md.contains("不构成投资建议"))
+    }
+
+    func testTradingJournalMarkdownENWithNotesAndDesksCompleteStructure() {
+        let snap = EmbeddedOptionBaseline.defaultSnapshot()
+        let desks = OptionUserStore.defaultDesks()
+        let notes = [
+            SymbolNote(symbol: "SPY", text: "0DTE call wall anchored near 727; watch midday fade."),
+            SymbolNote(symbol: "RIOT", text: "Extreme call chase C/P 17.14 — watch vol crush risk.")
+        ]
+        let md = OptionAnalyticsEngine.formatTradingJournalMarkdown(
+            snapshot: snap,
+            notes: notes,
+            desks: desks,
+            languageIsChinese: false
+        )
+
+        XCTAssertTrue(md.contains("# OptionBrief · Trading Journal (2026-12-18)"))
+        XCTAssertTrue(md.contains("## Session Market Tape"))
+        XCTAssertTrue(md.contains("8,575.8 x10k"))
+        XCTAssertTrue(md.contains("$57.2B"))
+        XCTAssertTrue(md.contains("## Watchlist Desks Summary"))
+        XCTAssertTrue(md.contains("| Desk | Matched | Total Vol | Premium | Wtd C/P | Warming Breadth | Top Mover |"))
+        XCTAssertTrue(md.contains("Macro & Rates"))
+        XCTAssertTrue(md.contains("## Symbol Research Notes"))
+        XCTAssertTrue(md.contains("### RIOT — Vol"))
+        XCTAssertTrue(md.contains("### SPY — Vol"))
+        XCTAssertTrue(md.contains("0DTE call wall anchored near 727; watch midday fade."))
+        XCTAssertTrue(md.contains("not investment advice"))
+    }
+
+    func testTradingJournalMarkdownEmptyNotesGracefulFallbackZHAndEN() {
+        let snap = EmbeddedOptionBaseline.defaultSnapshot()
+        let desks = OptionUserStore.defaultDesks()
+
+        let mdZH = OptionAnalyticsEngine.formatTradingJournalMarkdown(
+            snapshot: snap,
+            notes: [],
+            desks: desks,
+            languageIsChinese: true
+        )
+        XCTAssertTrue(mdZH.contains("## 标的个人研究笔记"))
+        XCTAssertTrue(mdZH.contains("暂无已保存的标的笔记"))
+        XCTAssertTrue(mdZH.contains("AI & Semis"))
+
+        let mdEN = OptionAnalyticsEngine.formatTradingJournalMarkdown(
+            snapshot: snap,
+            notes: [],
+            desks: desks,
+            languageIsChinese: false
+        )
+        XCTAssertTrue(mdEN.contains("## Symbol Research Notes"))
+        XCTAssertTrue(mdEN.contains("No saved symbol notes yet"))
+        XCTAssertTrue(mdEN.contains("AI & Semis"))
+    }
+
+    func testTradingJournalMarkdownEmptyDesksGracefulFallbackZHAndEN() {
+        let snap = EmbeddedOptionBaseline.defaultSnapshot()
+        let notes = [SymbolNote(symbol: "NVDA", text: "Single-stock leader.")]
+
+        let mdZH = OptionAnalyticsEngine.formatTradingJournalMarkdown(
+            snapshot: snap,
+            notes: notes,
+            desks: [],
+            languageIsChinese: true
+        )
+        XCTAssertTrue(mdZH.contains("暂无自定义观察席位"))
+        XCTAssertTrue(mdZH.contains("Single-stock leader."))
+
+        let mdEN = OptionAnalyticsEngine.formatTradingJournalMarkdown(
+            snapshot: snap,
+            notes: notes,
+            desks: [],
+            languageIsChinese: false
+        )
+        XCTAssertTrue(mdEN.contains("No custom watchlist desks configured"))
+        XCTAssertTrue(mdEN.contains("Single-stock leader."))
+    }
+
+    func testTradingJournalMarkdownUnknownSymbolNoteAndBlankNoteFiltering() throws {
+        let snap = EmbeddedOptionBaseline.defaultSnapshot()
+        let notes = [
+            SymbolNote(symbol: "NVDA", text: "AI leader note."),
+            SymbolNote(symbol: "CRDO", text: "Off-universe semiconductor thesis."),
+            SymbolNote(symbol: "AAPL", text: "   \n  "),
+            SymbolNote(symbol: "AMD", text: "Steady semi flow.")
+        ]
+        let md = OptionAnalyticsEngine.formatTradingJournalMarkdown(
+            snapshot: snap,
+            notes: notes,
+            desks: [],
+            languageIsChinese: false
+        )
+
+        XCTAssertTrue(md.contains("### CRDO\nOff-universe semiconductor thesis."))
+        XCTAssertFalse(md.contains("### AAPL"))
+        let amdRange = try XCTUnwrap(md.range(of: "### AMD"))
+        let crdoRange = try XCTUnwrap(md.range(of: "### CRDO"))
+        let nvdaRange = try XCTUnwrap(md.range(of: "### NVDA"))
+        XCTAssertLessThan(amdRange.lowerBound, crdoRange.lowerBound)
+        XCTAssertLessThan(crdoRange.lowerBound, nvdaRange.lowerBound)
+    }
+
+    func testTradingJournalMarkdownSanitizesPipeAndNewlineInDeskNames() throws {
+        let snap = EmbeddedOptionBaseline.defaultSnapshot()
+        let trickyDesk = WatchlistDesk(
+            id: "desk-tricky",
+            name: "AI | Semis\nBreakout",
+            symbols: ["NVDA", "MU"]
+        )
+        let md = OptionAnalyticsEngine.formatTradingJournalMarkdown(
+            snapshot: snap,
+            notes: [],
+            desks: [trickyDesk],
+            languageIsChinese: false
+        )
+
+        XCTAssertTrue(md.contains("| AI / Semis Breakout |"))
+        let deskLine = try XCTUnwrap(md.components(separatedBy: "\n").first(where: { $0.contains("AI / Semis Breakout") }))
+        let pipeCount = deskLine.filter { $0 == "|" }.count
+        XCTAssertEqual(pipeCount, 8, "Sanitized 7-column Markdown row must contain exactly 8 pipe delimiters")
+    }
+
+    func testTradingJournalMarkdownNaNSnapshotProducesZeroNaNOrInfTokens() {
+        let base = EmbeddedOptionBaseline.defaultSnapshot()
+        let brokenSnap = OptionUniverseSnapshot(
+            dateISO: "2026-12-18",
+            generatedAt: base.generatedAt,
+            dataSource: .embeddedBaseline,
+            dataVersionLabel: base.dataVersionLabel,
+            validRowsCount: 0,
+            totalVolumeTenK: .nan,
+            totalTradesTenK: .infinity,
+            volumeVsPrevPct: .nan,
+            volumeVs20DPct: -.infinity,
+            totalPremiumBillions: .nan,
+            overallCPRatio: .infinity,
+            indexLane: LaneSummaryMetrics(lane: .index, sharePct: .nan, cpRatio: .nan, premiumBillions: .nan, volumeTenK: .nan),
+            etfLane: LaneSummaryMetrics(lane: .etf, sharePct: .infinity, cpRatio: .infinity, premiumBillions: .infinity, volumeTenK: .infinity),
+            stockLane: LaneSummaryMetrics(lane: .singleStock, sharePct: -.infinity, cpRatio: -.infinity, premiumBillions: -.infinity, volumeTenK: -.infinity),
+            indexRows: [makeSyntheticRow(symbol: "SPY", volumeTenK: .nan, premiumMillions: .infinity, cpRatio: .nan, volDelta20DPct: .nan)],
+            etfRows: [],
+            stockRows: [],
+            extraHeatmapRows: [],
+            intradayBuckets: base.intradayBuckets,
+            flowEntries: [],
+            crossDayHistory: base.crossDayHistory,
+            digest: base.digest
+        )
+        let desk = WatchlistDesk(id: "d-nan", name: "Guard", symbols: ["SPY"])
+        let notes = [SymbolNote(symbol: "SPY", text: "Resilience check.")]
+        let md = OptionAnalyticsEngine.formatTradingJournalMarkdown(
+            snapshot: brokenSnap,
+            notes: notes,
+            desks: [desk],
+            languageIsChinese: false
+        )
+        let lowered = md.lowercased()
+        XCTAssertFalse(lowered.contains("nan"))
+        XCTAssertFalse(lowered.contains("inf%"))
+        XCTAssertFalse(lowered.contains("$inf"))
+        XCTAssertTrue(md.contains("### SPY"))
+    }
+
+    // MARK: 10C. ViewModel Desk Telemetry & Trading Journal Integration
+
+    @MainActor
+    func testViewModelDeskAggregateMetricsMatchesEngineForAllDefaultDesks() throws {
+        let (vm, suite) = try Self.makeTestViewModel()
+        defer { Self.cleanupDefaults(suite) }
+
+        XCTAssertFalse(vm.watchlists.isEmpty)
+        for desk in vm.watchlists {
+            let vmMetrics = vm.deskAggregateMetrics(for: desk)
+            let engineMetrics = OptionAnalyticsEngine.deskAggregateMetrics(desk: desk, rows: vm.snapshot.allRankedRows)
+            XCTAssertEqual(vmMetrics, engineMetrics)
+            XCTAssertGreaterThan(vmMetrics.matchedCount, 0)
+            XCTAssertTrue(vmMetrics.totalVolumeTenK.isFinite && vmMetrics.weightedCPRatio.isFinite)
+        }
+    }
+
+    @MainActor
+    func testViewModelDeskAggregateMetricsUpdatesAcrossHistoricalDates() throws {
+        let (vm, suite) = try Self.makeTestViewModel()
+        defer { Self.cleanupDefaults(suite) }
+
+        let semisDesk = try XCTUnwrap(vm.watchlists.first(where: { $0.id == "desk-ai-semis" }))
+        let latestMetrics = vm.deskAggregateMetrics(for: semisDesk)
+
+        vm.selectDateISO("2024-05-17", playHaptic: false)
+        XCTAssertEqual(vm.selectedDateISO, "2024-05-17")
+        let earliestMetrics = vm.deskAggregateMetrics(for: semisDesk)
+
+        XCTAssertEqual(earliestMetrics.deskID, semisDesk.id)
+        XCTAssertEqual(earliestMetrics.matchedCount, 8)
+        XCTAssertTrue(earliestMetrics.totalVolumeTenK.isFinite && earliestMetrics.totalVolumeTenK > 0.0)
+        XCTAssertTrue(earliestMetrics.weightedCPRatio.isFinite && earliestMetrics.weightedCPRatio > 0.0)
+        XCTAssertNotEqual(earliestMetrics.totalVolumeTenK, latestMetrics.totalVolumeTenK)
+    }
+
+    @MainActor
+    func testViewModelTradingJournalMarkdownRespectsActiveLanguageAndOverride() throws {
+        let (vm, suite) = try Self.makeTestViewModel()
+        defer { Self.cleanupDefaults(suite) }
+
+        vm.language = .zhHans
+        let defaultZH = vm.tradingJournalMarkdown()
+        XCTAssertTrue(defaultZH.contains("# KZG 期权简报 · 交易复盘笔记"))
+
+        let overrideEN = vm.tradingJournalMarkdown(language: .en)
+        XCTAssertTrue(overrideEN.contains("# OptionBrief · Trading Journal"))
+
+        vm.language = .en
+        let defaultEN = vm.tradingJournalMarkdown()
+        XCTAssertTrue(defaultEN.contains("## Session Market Tape"))
+
+        let overrideZH = vm.tradingJournalMarkdown(language: .zhHans)
+        XCTAssertTrue(overrideZH.contains("## 市场总线摘要"))
+    }
+
+    @MainActor
+    func testViewModelTradingJournalMarkdownReflectsSavedNotesAndCustomDesk() throws {
+        let (vm, suite) = try Self.makeTestViewModel()
+        defer { Self.cleanupDefaults(suite) }
+
+        vm.saveSymbolNote(symbol: "NVDA", text: "140C OI wall magnet into OPEX close.")
+        let customDesk = WatchlistDesk(
+            id: "desk-custom-v108",
+            name: "Vol Harvest",
+            iconName: "scope",
+            symbols: ["SPY", "NVDA", "XLE"]
+        )
+        vm.upsertWatchlistDesk(customDesk)
+
+        let md = vm.tradingJournalMarkdown(language: .en)
+        XCTAssertTrue(md.contains("Vol Harvest"))
+        XCTAssertTrue(md.contains("3/3"))
+        XCTAssertTrue(md.contains("140C OI wall magnet into OPEX close."))
+    }
+
+    // MARK: 10D. Complete `optionbrief://` Deep-Link Matrix
+
+    @MainActor
+    func testDeepLinkMatrixAllSixLensesAndCanonicalAliases() throws {
+        let (vm, suite) = try Self.makeTestViewModel()
+        defer { Self.cleanupDefaults(suite) }
+
+        let cases: [(url: String, expected: OptionLensTab)] = [
+            ("optionbrief://lens/overview", .overview),
+            ("optionbrief://lens/report", .report),
+            ("optionbrief://lens/sheet", .report),
+            ("optionbrief://lens/flow", .flow),
+            ("optionbrief://lens/tape", .flow),
+            ("optionbrief://lens/crossday", .crossDay),
+            ("optionbrief://lens/cross-day", .crossDay),
+            ("optionbrief://lens/cross_day", .crossDay),
+            ("optionbrief://lens/history", .crossDay),
+            ("optionbrief://lens/intraday", .intraday),
+            ("optionbrief://lens/heatmap", .intraday),
+            ("optionbrief://lens/rotation", .rotation),
+            ("optionbrief://lens/quadrant", .rotation),
+            ("optionbrief://overview", .overview),
+            ("optionbrief://flow", .flow),
+            ("optionbrief://intraday", .intraday),
+            ("optionbrief://rotation", .rotation)
+        ]
+
+        for item in cases {
+            let parsed = try XCTUnwrap(URL(string: item.url))
+            XCTAssertTrue(vm.handleDeepLink(parsed), "Expected deep link to succeed: \(item.url)")
+            XCTAssertEqual(vm.selectedLens, item.expected, "Lens mismatch for \(item.url)")
+        }
+    }
+
+    @MainActor
+    func testDeepLinkMatrixSymbolChainAndPayoffRoutesWithFallbacks() throws {
+        let (vm, suite) = try Self.makeTestViewModel()
+        defer { Self.cleanupDefaults(suite) }
+
+        XCTAssertTrue(vm.handleDeepLink(try XCTUnwrap(URL(string: "optionbrief://symbol/spy"))))
+        XCTAssertEqual(vm.focusedSymbol, "SPY")
+        XCTAssertEqual(vm.activeSheet, .symbolFocus("SPY"))
+
+        vm.dismissActiveSheet()
+        XCTAssertTrue(vm.handleDeepLink(try XCTUnwrap(URL(string: "optionbrief://chain/TSLA"))))
+        XCTAssertEqual(vm.focusedSymbol, "TSLA")
+        XCTAssertEqual(vm.activeSheet, .optionChain("TSLA"))
+
+        vm.dismissActiveSheet()
+        XCTAssertTrue(vm.handleDeepLink(try XCTUnwrap(URL(string: "optionbrief://chain"))))
+        XCTAssertEqual(vm.activeSheet, .optionChain("TSLA"))
+
+        vm.dismissActiveSheet()
+        XCTAssertTrue(vm.handleDeepLink(try XCTUnwrap(URL(string: "optionbrief://payoff/MU"))))
+        XCTAssertEqual(vm.focusedSymbol, "MU")
+        XCTAssertEqual(vm.activeSheet, .payoffLab("MU"))
+
+        vm.dismissActiveSheet()
+        XCTAssertTrue(vm.handleDeepLink(try XCTUnwrap(URL(string: "optionbrief://payoff"))))
+        XCTAssertEqual(vm.activeSheet, .payoffLab("MU"))
+    }
+
+    @MainActor
+    func testDeepLinkMatrixDuelTwoSymbolsAndSingleSymbolDefaultOpponent() throws {
+        let (vm, suite) = try Self.makeTestViewModel()
+        defer { Self.cleanupDefaults(suite) }
+
+        XCTAssertTrue(vm.handleDeepLink(try XCTUnwrap(URL(string: "optionbrief://duel/NVDA/AMD"))))
+        XCTAssertEqual(vm.activeSheet, .symbolDuel("NVDA", "AMD"))
+
+        vm.dismissActiveSheet()
+        XCTAssertTrue(vm.handleDeepLink(try XCTUnwrap(URL(string: "optionbrief://duel/spy/qqq"))))
+        XCTAssertEqual(vm.activeSheet, .symbolDuel("SPY", "QQQ"))
+
+        vm.dismissActiveSheet()
+        XCTAssertTrue(vm.handleDeepLink(try XCTUnwrap(URL(string: "optionbrief://duel/NVDA"))))
+        if case .symbolDuel(let left, let right) = vm.activeSheet {
+            XCTAssertEqual(left, "NVDA")
+            XCTAssertFalse(right.isEmpty)
+            XCTAssertNotEqual(left, right)
+        } else {
+            XCTFail("Expected symbolDuel sheet for optionbrief://duel/NVDA")
+        }
+
+        vm.dismissActiveSheet()
+        XCTAssertFalse(vm.handleDeepLink(try XCTUnwrap(URL(string: "optionbrief://duel"))))
+        XCTAssertNil(vm.activeSheet)
+    }
+
+    @MainActor
+    func testDeepLinkMatrixDateNavigationBoundaryAndRejection() throws {
+        let (vm, suite) = try Self.makeTestViewModel()
+        defer { Self.cleanupDefaults(suite) }
+
+        XCTAssertTrue(vm.handleDeepLink(try XCTUnwrap(URL(string: "optionbrief://date/2024-05-17"))))
+        XCTAssertEqual(vm.selectedDateISO, "2024-05-17")
+        XCTAssertEqual(vm.selectedDateIndex, 0)
+
+        XCTAssertTrue(vm.handleDeepLink(try XCTUnwrap(URL(string: "optionbrief://date/2026-12-18"))))
+        XCTAssertEqual(vm.selectedDateISO, "2026-12-18")
+        XCTAssertTrue(vm.isViewingLatestSession)
+
+        XCTAssertFalse(vm.handleDeepLink(try XCTUnwrap(URL(string: "optionbrief://date/2020-01-01"))))
+        XCTAssertFalse(vm.handleDeepLink(try XCTUnwrap(URL(string: "optionbrief://date/not-a-date"))))
+        XCTAssertEqual(vm.selectedDateISO, "2026-12-18")
+    }
+
+    @MainActor
+    func testDeepLinkMatrixAllWorkspaceModalSheets() throws {
+        let (vm, suite) = try Self.makeTestViewModel()
+        defer { Self.cleanupDefaults(suite) }
+
+        let sheetLinks: [(url: String, expected: ActiveOptionSheet)] = [
+            ("optionbrief://desks", .desks),
+            ("optionbrief://alerts", .alerts),
+            ("optionbrief://export", .exportStudio),
+            ("optionbrief://settings", .massiveSettings),
+            ("optionbrief://search", .search),
+            ("optionbrief://changelog", .changelog),
+            ("optionbrief://calendar", .calendar)
+        ]
+
+        for item in sheetLinks {
+            vm.dismissActiveSheet()
+            let parsed = try XCTUnwrap(URL(string: item.url))
+            XCTAssertTrue(vm.handleDeepLink(parsed), "Expected sheet deep link to succeed: \(item.url)")
+            XCTAssertEqual(vm.activeSheet, item.expected, "Active sheet mismatch for \(item.url)")
+        }
+    }
+
+    @MainActor
+    func testDeepLinkMatrixRejectsInvalidSchemesMalformedHostsAndInjectionSymbols() throws {
+        let (vm, suite) = try Self.makeTestViewModel()
+        defer { Self.cleanupDefaults(suite) }
+
+        let initialLens = vm.selectedLens
+        let initialSymbol = vm.focusedSymbol
+
+        let invalidURLs = [
+            "https://optionbrief.com/lens/flow",
+            "http://optionbrief/desks",
+            "optionbrief://unknown-host/foo",
+            "optionbrief://lens/doesnotexist",
+            "optionbrief://symbol/..%2Fetc",
+            "optionbrief://symbol/NVDA$INJECT",
+            "optionbrief://chain/BAD!SYM",
+            "optionbrief://payoff/TOO_LONG_SYMBOL_NAME_999"
+        ]
+        for raw in invalidURLs {
+            let parsed = try XCTUnwrap(URL(string: raw))
+            XCTAssertFalse(vm.handleDeepLink(parsed), "Malformed URL must be rejected: \(raw)")
+        }
+
+        XCTAssertEqual(vm.selectedLens, initialLens)
+        XCTAssertEqual(vm.focusedSymbol, initialSymbol)
+        XCTAssertNil(vm.activeSheet)
+    }
+
+    // MARK: 10E. WidgetKit Atomic Snapshot Cache (`writeWidgetSnapshot` & `loadLatestWidgetSnapshot`)
+
+    func testWidgetSnapshotWriteAndLoadLatestRoundTripPreservesSnapshot() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let targetISO = EmbeddedOptionBaseline.allSessionDatesISO[200]
+        let anchor = Date(timeIntervalSince1970: 1_797_600_000)
+        let original = EmbeddedOptionBaseline.snapshot(forDateISO: targetISO, now: anchor)
+
+        let wrote = OptionSnapshotCache.writeWidgetSnapshot(original, to: dir)
+        XCTAssertTrue(wrote)
+
+        let loaded = OptionSnapshotCache.loadLatestWidgetSnapshot(from: dir)
+        XCTAssertEqual(loaded.dateISO, targetISO)
+        XCTAssertEqual(loaded.totalVolumeTenK, original.totalVolumeTenK, accuracy: 0.01)
+        XCTAssertEqual(loaded.totalPremiumBillions, original.totalPremiumBillions, accuracy: 0.01)
+        XCTAssertEqual(loaded.overallCPRatio, original.overallCPRatio, accuracy: 0.001)
+        XCTAssertEqual(loaded.allRankedRows.count, 38)
+        XCTAssertEqual(loaded.flowEntries.count, 28)
+        XCTAssertEqual(loaded.intradayBuckets.count, 13)
+    }
+
+    func testWidgetSnapshotLoadLatestColdEmptyDirectoryFallsBackWithoutWritingDisk() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let loaded = OptionSnapshotCache.loadLatestWidgetSnapshot(from: dir)
+        XCTAssertEqual(loaded.dateISO, EmbeddedOptionBaseline.latestDateISO)
+        XCTAssertEqual(loaded.totalVolumeTenK, 8_575.8, accuracy: 0.01)
+        XCTAssertEqual(loaded.allRankedRows.count, 38)
+
+        let filesAfterRead = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertTrue(filesAfterRead.isEmpty, "Cold widget read must perform zero disk writes")
+    }
+
+    func testWidgetSnapshotWriteSanitizesNaNInfAndDuplicateSymbolsOnRoundTrip() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let base = EmbeddedOptionBaseline.defaultSnapshot()
+        let dupRow1 = makeSyntheticRow(symbol: "SPY", lane: .index, volumeTenK: .nan, premiumMillions: .infinity, cpRatio: .nan)
+        let dupRow2 = makeSyntheticRow(symbol: "spy", lane: .index, volumeTenK: 900.0, premiumMillions: 2100.0, cpRatio: 1.30)
+        let dirty = OptionUniverseSnapshot(
+            dateISO: "2026-12-18",
+            generatedAt: base.generatedAt,
+            dataSource: .massiveDirect,
+            dataVersionLabel: base.dataVersionLabel,
+            validRowsCount: -50,
+            totalVolumeTenK: .nan,
+            totalTradesTenK: .infinity,
+            volumeVsPrevPct: .nan,
+            volumeVs20DPct: .infinity,
+            totalPremiumBillions: -.infinity,
+            overallCPRatio: .nan,
+            indexLane: base.indexLane,
+            etfLane: base.etfLane,
+            stockLane: base.stockLane,
+            indexRows: [dupRow1, dupRow2],
+            etfRows: base.etfRows,
+            stockRows: base.stockRows,
+            extraHeatmapRows: base.extraHeatmapRows,
+            intradayBuckets: base.intradayBuckets,
+            flowEntries: base.flowEntries,
+            crossDayHistory: base.crossDayHistory,
+            digest: base.digest
+        )
+
+        XCTAssertTrue(OptionSnapshotCache.writeWidgetSnapshot(dirty, to: dir))
+        let loaded = OptionSnapshotCache.loadLatestWidgetSnapshot(from: dir)
+
+        XCTAssertEqual(loaded.indexRows.count, 1)
+        XCTAssertEqual(loaded.indexRows.first?.symbol, "SPY")
+        XCTAssertEqual(loaded.indexRows.first?.volumeTenK ?? 0.0, 900.0, accuracy: 0.01)
+        XCTAssertTrue(loaded.totalVolumeTenK.isFinite && loaded.totalVolumeTenK > 0.0)
+        XCTAssertTrue(loaded.totalPremiumBillions.isFinite && loaded.totalPremiumBillions > 0.0)
+        XCTAssertTrue(loaded.overallCPRatio.isFinite && loaded.overallCPRatio >= 0.05)
+        XCTAssertGreaterThanOrEqual(loaded.validRowsCount, 0)
+    }
+
+    func testWidgetSnapshotSequentialOverwriteReplacesAtomically() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let dateA = EmbeddedOptionBaseline.allSessionDatesISO[50]
+        let dateB = EmbeddedOptionBaseline.allSessionDatesISO[450]
+        let snapA = EmbeddedOptionBaseline.snapshot(forDateISO: dateA)
+        let snapB = EmbeddedOptionBaseline.snapshot(forDateISO: dateB)
+
+        XCTAssertTrue(OptionSnapshotCache.writeWidgetSnapshot(snapA, to: dir))
+        XCTAssertEqual(OptionSnapshotCache.loadLatestWidgetSnapshot(from: dir).dateISO, dateA)
+
+        XCTAssertTrue(OptionSnapshotCache.writeWidgetSnapshot(snapB, to: dir))
+        let latest = OptionSnapshotCache.loadLatestWidgetSnapshot(from: dir)
+        XCTAssertEqual(latest.dateISO, dateB)
+        XCTAssertEqual(latest.totalVolumeTenK, snapB.totalVolumeTenK, accuracy: 0.01)
+    }
+
+    func testWidgetSnapshotCorruptFileInDirectoryFallsBackGracefullyToBaseline() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let corruptFile = dir.appendingPathComponent("optionbrief_snapshot_v1.json")
+        try Data("{not valid json!!!".utf8).write(to: corruptFile, options: [.atomic])
+
+        let loaded = OptionSnapshotCache.loadLatestWidgetSnapshot(from: dir)
+        XCTAssertEqual(loaded.dateISO, EmbeddedOptionBaseline.latestDateISO)
+        XCTAssertEqual(loaded.totalVolumeTenK, 8_575.8, accuracy: 0.01)
+        XCTAssertEqual(loaded.allRankedRows.count, 38)
+    }
+
+    // MARK: 10F. Complete 11-Version `v1.10 → v1.00` Changelog Integrity
+
+    func testChangelogV110FullElevenVersionsStrictlyOrderedNewestFirst() throws {
+        let log = EmbeddedOptionBaseline.defaultChangelog()
+        let expectedVersions = ["1.10", "1.09", "1.08", "1.07", "1.06", "1.05", "1.04", "1.03", "1.02", "1.01", "1.00"]
+        let expectedIDs = expectedVersions.map { "v\($0)" }
+
+        XCTAssertEqual(log.count, 11)
+        XCTAssertEqual(log.map(\.version), expectedVersions)
+        XCTAssertEqual(log.map(\.id), expectedIDs)
+        XCTAssertEqual(Set(log.map(\.id)).count, 11)
+
+        var previousMinor = Int.max
+        for idx in 0..<log.count {
+            let entry = log[idx]
+            let parts = entry.version.split(separator: ".")
+            XCTAssertEqual(parts.count, 2)
+            XCTAssertEqual(parts[0], "1")
+            let minor = try XCTUnwrap(Int(parts[1]))
+            XCTAssertLessThan(minor, previousMinor, "Versions must descend strictly")
+            previousMinor = minor
+
+            XCTAssertEqual(entry.dateISO.count, 10)
+            if idx > 0 {
+                XCTAssertGreaterThanOrEqual(log[idx - 1].dateISO, entry.dateISO, "Dates must be monotonic newest-first")
+            }
+            XCTAssertFalse(entry.titleEN.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            XCTAssertFalse(entry.titleZH.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            XCTAssertGreaterThanOrEqual(entry.highlightsEN.count, 3)
+            XCTAssertGreaterThanOrEqual(entry.highlightsZH.count, 3)
+        }
+    }
+
+    func testChangelogV110WaveCEntriesCoverWidgetDesksRedTeamAndLaunch() throws {
+        let log = EmbeddedOptionBaseline.defaultChangelog()
+        let v110 = try XCTUnwrap(log.first(where: { $0.version == "1.10" }))
+        let v109 = try XCTUnwrap(log.first(where: { $0.version == "1.09" }))
+        let v108 = try XCTUnwrap(log.first(where: { $0.version == "1.08" }))
+        let v107 = try XCTUnwrap(log.first(where: { $0.version == "1.07" }))
+
+        XCTAssertTrue(v110.titleEN.localizedCaseInsensitiveContains("Launch") || v110.titleEN.localizedCaseInsensitiveContains("App Store"))
+        XCTAssertTrue(v110.highlightsEN.joined(separator: " ").contains("185+"))
+        XCTAssertTrue(v110.highlightsZH.joined(separator: " ").contains("185+"))
+
+        XCTAssertTrue(v109.titleEN.localizedCaseInsensitiveContains("WCAG") || v109.titleEN.localizedCaseInsensitiveContains("Contrast"))
+        XCTAssertTrue(v109.titleZH.contains("WCAG") || v109.titleZH.contains("对比度"))
+
+        XCTAssertTrue(v108.titleEN.localizedCaseInsensitiveContains("Desks") && v108.titleEN.localizedCaseInsensitiveContains("Journal"))
+        XCTAssertTrue(v108.titleZH.contains("观察席位") && v108.titleZH.contains("对决"))
+
+        XCTAssertTrue(v107.titleEN.localizedCaseInsensitiveContains("WidgetKit"))
+        XCTAssertTrue(v107.titleZH.contains("WidgetKit"))
+    }
+
+    @MainActor
+    func testChangelogV110CodableRoundTripAndViewModelExposure() throws {
+        let log = EmbeddedOptionBaseline.defaultChangelog()
+        let data = try JSONEncoder().encode(log)
+        let decoded = try JSONDecoder().decode([OptionChangelogEntry].self, from: data)
+        XCTAssertEqual(decoded, log)
+        XCTAssertEqual(decoded.count, 11)
+
+        let (vm, suite) = try Self.makeTestViewModel()
+        defer { Self.cleanupDefaults(suite) }
+
+        XCTAssertEqual(vm.changelog, log)
+        XCTAssertEqual(vm.changelog.first?.id, "v1.10")
+        XCTAssertEqual(vm.changelog.last?.id, "v1.00")
+    }
 }
-
-
-

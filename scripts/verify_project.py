@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """
-OptionBrief (KZG Option House · 期权简报) Static, Security, Concurrency, Privacy & CI Verifier.
+OptionBrief (KZG Option House · 期权简报) Static, Security, Concurrency, Contrast, Privacy & CI Verifier.
 
 Enforces:
 - Zero force unwraps (!), zero try!, zero as!, zero CoreHaptics / CHHapticEngine,
-  zero UITabBar.appearance(), zero .safeAreaInset, zero Dictionary(uniqueKeysWithValues:)
-- Zero hardcoded API keys/secrets across all repository files
+  zero import Charts, zero UIScreen.main, zero UITabBar.appearance(), zero .safeAreaInset,
+  zero Dictionary(uniqueKeysWithValues:), zero TODO:/FIXME: stubs in Sources/, Shared/, Widget/
+- Zero hardcoded API keys/secrets across all repository files & BackendProxy/optionbrief_proxy.py
 - PrivacyInfo.xcprivacy strictly CA92.1 UserDefaults only (zero tracking, zero 1C8F.1)
-- Valid Info.plist, Widget/Info.plist, entitlements, Assets.xcassets JSON & 1024x1024 RGB AppIcon
+- Valid Info.plist, Widget/Info.plist, entitlements, Assets.xcassets JSON & exact 1024x1024 opaque RGB AppIcon-1024.png (no alpha / tRNS)
 - Balanced Swift delimiters ({ } ( ) [ ]), valid .frame() overloads, @MainActor UI/VM discipline,
-  and Shared/Widget target isolation
-- Valid YAML syntax on project.yml and .github/workflows/ios-ci.yml
+  and strict Shared/ & OptionBriefWidget target isolation (zero Sources/-only type references)
+- WCAG AA contrast ratio gate on OptionPalette.ivoryLight and OptionPalette.obsidianDark
+- Valid YAML syntax on project.yml (clean 1.xx MARKETING_VERSION & positive integer CURRENT_PROJECT_VERSION) and .github/workflows/ios-ci.yml
 - bash -n syntax check on every shell script and every CI workflow run block
 - python3 -m py_compile on BackendProxy/optionbrief_proxy.py and all repo Python scripts
 - App Store metadata length limits (when metadata/ is present)
@@ -320,6 +322,8 @@ def check_swift_safety_rules(code: str, rel_path: str, report: VerificationRepor
 
         if re.search(r"\bCoreHaptics\b|\bCHHapticEngine\b", line):
             report.fail(f"{rel_path}:{idx}: Forbidden CoreHaptics/CHHapticEngine usage (use pure UIKit feedback generators)")
+        if re.search(r"^\s*import\s+Charts\b", line):
+            report.fail(f"{rel_path}:{idx}: Forbidden 'import Charts' usage (use pure SwiftUI Canvas)")
         if re.search(r"\bUITabBar\.appearance\s*\(", line):
             report.fail(f"{rel_path}:{idx}: Forbidden UITabBar.appearance() usage")
         if re.search(r"\.safeAreaInset\s*\(", line):
@@ -421,6 +425,18 @@ def verify_project_yml(report: VerificationReport, bootstrap: bool) -> None:
     if str(base_settings.get("SWIFT_STRICT_CONCURRENCY", "")) != "complete":
         report.fail("project.yml SWIFT_STRICT_CONCURRENCY must be complete")
 
+    marketing_version = str(base_settings.get("MARKETING_VERSION", "")).strip()
+    if not re.fullmatch(r"1\.\d{2}(?:\.\d+)?", marketing_version):
+        report.fail(
+            f"project.yml MARKETING_VERSION must be a clean semantic version (e.g. '1.06' or '1.10'), got {marketing_version!r}"
+        )
+
+    build_version = str(base_settings.get("CURRENT_PROJECT_VERSION", "")).strip()
+    if not re.fullmatch(r"[1-9]\d*", build_version):
+        report.fail(
+            f"project.yml CURRENT_PROJECT_VERSION must be a positive integer, got {build_version!r}"
+        )
+
     app_base = targets.get("OptionBrief", {}).get("settings", {}).get("base", {})
     widget_base = targets.get("OptionBriefWidget", {}).get("settings", {}).get("base", {})
     if app_base.get("PRODUCT_BUNDLE_IDENTIFIER") != "com.kzg.optionbrief":
@@ -455,8 +471,8 @@ def verify_project_yml(report: VerificationReport, bootstrap: bool) -> None:
 
     report.ok(
         f"project.yml YAML valid: 4 targets ({', '.join(expected_targets)}), "
-        f"iOS 17.0 Universal (1,2), team M28HS2882B, MARKETING_VERSION={base_settings.get('MARKETING_VERSION')}, "
-        f"Debug Automatic / Release Manual signing verified"
+        f"iOS 17.0 Universal (1,2), team M28HS2882B, MARKETING_VERSION={marketing_version}, "
+        f"CURRENT_PROJECT_VERSION={build_version}, Debug Automatic / Release Manual signing verified"
     )
 
 
@@ -562,27 +578,44 @@ def verify_plists_entitlements_and_assets(report: VerificationReport, bootstrap:
             report.fail(f"Invalid JSON in {jf.relative_to(ROOT)}: {exc}")
 
     appicon_dir = assets_dir / "AppIcon.appiconset"
+    required_icon = appicon_dir / "AppIcon-1024.png"
     icon_candidates = sorted(appicon_dir.glob("*.png")) if appicon_dir.exists() else []
-    if not icon_candidates:
+    if not required_icon.exists():
         if bootstrap:
-            report.warn("AppIcon PNG pending icon-and-legal worker (--bootstrap)")
+            report.warn("AppIcon-1024.png pending icon-and-legal worker (--bootstrap)")
         else:
-            report.fail("Missing 1024x1024 AppIcon PNG in Resources/Assets.xcassets/AppIcon.appiconset/")
+            report.fail("Missing required 1024x1024 AppIcon-1024.png in Resources/Assets.xcassets/AppIcon.appiconset/")
     else:
         for icon in icon_candidates:
-            with icon.open("rb") as f:
-                sig = f.read(8)
-                if len(sig) < 8 or sig != b"\x89PNG\r\n\x1a\n":
-                    report.fail(f"{icon.relative_to(ROOT)} is not a valid PNG")
-                    continue
-                _, _ = struct.unpack(">I4s", f.read(8))
-                w, h, _, color_type = struct.unpack(">IIBB", f.read(10))
-            if (w, h) != (1024, 1024) or color_type != 2:
+            raw_bytes = icon.read_bytes()
+            if len(raw_bytes) < 33 or raw_bytes[:8] != b"\x89PNG\r\n\x1a\n":
+                report.fail(f"{icon.relative_to(ROOT)} is not a valid PNG")
+                continue
+            _, ihdr_type = struct.unpack(">I4s", raw_bytes[8:16])
+            if ihdr_type != b"IHDR":
+                report.fail(f"{icon.relative_to(ROOT)} missing valid IHDR chunk")
+                continue
+            w, h, bit_depth, color_type = struct.unpack(">IIBB", raw_bytes[16:26])
+            has_trns = False
+            pos = 8
+            while pos + 8 <= len(raw_bytes):
+                chunk_len = int.from_bytes(raw_bytes[pos : pos + 4], "big")
+                chunk_type = raw_bytes[pos + 4 : pos + 8]
+                if chunk_type == b"tRNS":
+                    has_trns = True
+                    break
+                pos += 12 + chunk_len
+                if chunk_type == b"IEND":
+                    break
+            if (w, h) != (1024, 1024) or bit_depth != 8 or color_type != 2 or has_trns:
                 report.fail(
-                    f"{icon.relative_to(ROOT)} invalid for App Store: {w}x{h}, color_type={color_type} (must be 1024x1024 opaque RGB color_type=2)"
+                    f"{icon.relative_to(ROOT)} invalid for App Store: {w}x{h}, bit_depth={bit_depth}, "
+                    f"color_type={color_type}, tRNS={has_trns} (must be exact 1024x1024 8-bit opaque RGB with zero alpha/tRNS)"
                 )
             else:
-                report.ok(f"AppIcon verified: {icon.relative_to(ROOT)} (1024x1024 opaque RGB, 0 alpha) + {len(asset_jsons)} asset JSONs")
+                report.ok(
+                    f"AppIcon verified: {icon.relative_to(ROOT)} (exact 1024x1024 opaque RGB, 0 alpha, 0 tRNS) + {len(asset_jsons)} asset JSONs"
+                )
 
 
 def collect_swift_files() -> Dict[str, List[Path]]:
@@ -601,7 +634,7 @@ def collect_swift_files() -> Dict[str, List[Path]]:
 
 def extract_declared_types(files: List[Path]) -> Set[str]:
     types: Set[str] = set()
-    type_decl_re = re.compile(r"\b(?:struct|class|enum|actor|protocol)\s+([A-Za-z_][A-Za-z0-9_]*)")
+    type_decl_re = re.compile(r"\b(?:struct|class|enum|actor|protocol|typealias)\s+([A-Za-z_][A-Za-z0-9_]*)")
     for path in files:
         code, _ = strip_swift_comments_and_strings(path.read_text(encoding="utf-8"))
         for m in type_decl_re.finditer(code):
@@ -629,8 +662,19 @@ def verify_swift_sources(report: VerificationReport, bootstrap: bool) -> int:
         check_balanced_delimiters(code, rel, report)
         check_swift_safety_rules(code, rel, report)
 
+    # Zero TODO: / FIXME: unfinished markers in production targets (Sources/, Shared/, Widget/)
+    todo_re = re.compile(r"\b(?:TODO|FIXME)\s*[:(\[]|(?://|/\*)\s*(?:TODO|FIXME)\b")
+    for prod_group in ("Sources", "Shared", "Widget"):
+        for sf in groups[prod_group]:
+            rel = str(sf.relative_to(ROOT))
+            raw = sf.read_text(encoding="utf-8")
+            for idx, line in enumerate(raw.splitlines(), 1):
+                if todo_re.search(line):
+                    report.fail(f"{rel}:{idx}: Unfinished TODO/FIXME marker detected: '{line.strip()}'")
+
     # Target isolation: Shared/ must never import SwiftUI/UIKit/WidgetKit/Charts/CoreHaptics
     forbidden_shared_imports = {"SwiftUI", "UIKit", "WidgetKit", "Charts", "CoreHaptics"}
+    forbidden_widget_imports = {"Charts", "CoreHaptics"}
     shared_types = extract_declared_types(groups["Shared"])
     sources_types = extract_declared_types(groups["Sources"])
     widget_types = extract_declared_types(groups["Widget"])
@@ -650,9 +694,12 @@ def verify_swift_sources(report: VerificationReport, bootstrap: bool) -> int:
     for wf in groups["Widget"]:
         rel = str(wf.relative_to(ROOT))
         code, _ = strip_swift_comments_and_strings(wf.read_text(encoding="utf-8"))
+        for imp in re.findall(r"^\s*import\s+([A-Za-z_][A-Za-z0-9_]*)", code, flags=re.MULTILINE):
+            if imp in forbidden_widget_imports:
+                report.fail(f"OptionBriefWidget import isolation violation: {rel} imports forbidden module '{imp}'")
         for forbidden_t in sorted(sources_only_for_widget):
             if re.search(rf"\b{re.escape(forbidden_t)}\b", code):
-                report.fail(f"Target boundary violation: {rel} references Sources-only type '{forbidden_t}'")
+                report.fail(f"OptionBriefWidget target isolation violation: {rel} references Sources-only type '{forbidden_t}'")
 
     # @MainActor discipline on ViewModels, HapticsManager, App, and stateful Views holding ViewModels
     main_actor_checked = 0
@@ -681,7 +728,7 @@ def verify_swift_sources(report: VerificationReport, bootstrap: bool) -> int:
 
     report.ok(
         f"Swift static audit passed across {len(all_swift)} file(s): balanced delimiters, 0 force unwraps/try!/as!, "
-        f"0 banned APIs, Shared/Widget isolation clean, @MainActor verified on {main_actor_checked} UI/VM/App file(s)"
+        f"0 UIScreen.main/CoreHaptics/Charts/TODO/FIXME, Shared/OptionBriefWidget isolation clean, @MainActor verified on {main_actor_checked} UI/VM/App file(s)"
     )
     return len(all_swift)
 
@@ -794,13 +841,30 @@ def verify_ci_workflow_and_scripts(report: VerificationReport, bootstrap: bool) 
     if sh_scripts and sh_failed == 0:
         report.ok(f"Standalone shell scripts verified with bash -n ({len(sh_scripts)}/{len(sh_scripts)} PASS)")
 
-    # 3. python3 -m py_compile on BackendProxy/optionbrief_proxy.py and all repo .py files
+    # 3. python3 -m py_compile on BackendProxy/optionbrief_proxy.py and all repo .py files + BackendProxy token hygiene
     proxy_path = ROOT / "BackendProxy/optionbrief_proxy.py"
+    proxy_token_clean = True
     if not proxy_path.exists():
         if bootstrap:
             report.warn("BackendProxy/optionbrief_proxy.py pending massive-api-engineer (--bootstrap)")
         else:
             report.fail("Missing BackendProxy/optionbrief_proxy.py")
+    else:
+        proxy_text = proxy_path.read_text(encoding="utf-8")
+        proxy_secret_checks = [
+            (re.compile(r"Bearer\s+[A-Za-z0-9_\-]{16,}"), "Hardcoded Bearer token literal"),
+            (
+                re.compile(r'(?:MASSIVE_API_KEY|POLYGON_API_KEY|PROXY_CLIENT_TOKEN|api_key|client_token)\s*=\s*["\'](?!YOUR_|REPLACE_|EXAMPLE|TEST_|DEMO|<|\$)([A-Za-z0-9_\-]{12,})["\']'),
+                "Hardcoded credential/token literal",
+            ),
+        ]
+        for pat, desc in proxy_secret_checks:
+            if pat.search(proxy_text):
+                report.fail(f"BackendProxy/optionbrief_proxy.py: {desc} detected")
+                proxy_token_clean = False
+        if 'os.environ.get("MASSIVE_API_KEY"' not in proxy_text and "os.environ.get('MASSIVE_API_KEY'" not in proxy_text:
+            report.fail("BackendProxy/optionbrief_proxy.py must load MASSIVE_API_KEY exclusively from os.environ")
+            proxy_token_clean = False
 
     py_files: List[Path] = []
     for dirpath, dirnames, filenames in os.walk(ROOT):
@@ -823,7 +887,120 @@ def verify_ci_workflow_and_scripts(report: VerificationReport, bootstrap: bool) 
                 report.fail(f"python3 -m py_compile failed on {pyf.relative_to(ROOT)}: {res.stderr.strip()}")
                 py_failed += 1
     if py_files and py_failed == 0:
-        report.ok(f"Python syntax verified via py_compile ({len(py_files)}/{len(py_files)} PASS, including BackendProxy/optionbrief_proxy.py)" if proxy_path.exists() else f"Python syntax verified via py_compile ({len(py_files)}/{len(py_files)} PASS)")
+        if proxy_path.exists() and proxy_token_clean:
+            report.ok(
+                f"Python syntax verified via py_compile ({len(py_files)}/{len(py_files)} PASS) & "
+                f"BackendProxy/optionbrief_proxy.py verified zero hardcoded tokens (env-sourced MASSIVE_API_KEY)"
+            )
+        elif not proxy_path.exists():
+            report.ok(f"Python syntax verified via py_compile ({len(py_files)}/{len(py_files)} PASS)")
+
+
+def _srgb_channel_to_linear(channel_255: int) -> float:
+    c = channel_255 / 255.0
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def _relative_luminance(hex_val: int) -> float:
+    r = (hex_val >> 16) & 0xFF
+    g = (hex_val >> 8) & 0xFF
+    b = hex_val & 0xFF
+    return (
+        0.2126 * _srgb_channel_to_linear(r)
+        + 0.7152 * _srgb_channel_to_linear(g)
+        + 0.0722 * _srgb_channel_to_linear(b)
+    )
+
+
+def _wcag_contrast_ratio(fg_hex: int, bg_hex: int) -> float:
+    l1 = _relative_luminance(fg_hex)
+    l2 = _relative_luminance(bg_hex)
+    hi, lo = max(l1, l2), min(l1, l2)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def verify_wcag_contrast(report: VerificationReport, bootstrap: bool) -> None:
+    """Programmatically verify WCAG AA contrast ratios for OptionPalette.ivoryLight and OptionPalette.obsidianDark."""
+    theme_path = ROOT / "Sources/DesignSystem/OptionBriefTheme.swift"
+    if not theme_path.exists():
+        if bootstrap:
+            report.warn("OptionBriefTheme.swift pending design-system worker (--bootstrap)")
+        else:
+            report.fail("Missing Sources/DesignSystem/OptionBriefTheme.swift")
+        return
+
+    theme_text = theme_path.read_text(encoding="utf-8")
+    audited_pairs = 0
+    contrast_failures = 0
+    min_body_ratio = 99.0
+
+    required_pairs = [
+        ("inkPrimary", "card", 4.5),
+        ("inkPrimary", "canvas", 4.5),
+        ("inkPrimary", "surfaceElevated", 4.5),
+        ("inkSecondary", "card", 4.5),
+        ("inkSecondary", "canvas", 4.5),
+        ("inkSecondary", "surfaceElevated", 4.5),
+        ("inkMuted", "card", 4.5),
+        ("inkMuted", "canvas", 4.5),
+        ("inkMuted", "surfaceElevated", 4.5),
+        ("accentGold", "card", 3.0),
+        ("accentGold", "canvas", 3.0),
+        ("accentGold", "surfaceElevated", 3.0),
+        ("accentGoldSoft", "card", 4.5),
+        ("accentGoldSoft", "canvas", 4.5),
+        ("accentGoldInk", "accentGold", 4.5),
+        ("mastheadForeground", "mastheadBackground", 4.5),
+        ("mastheadMuted", "mastheadBackground", 4.5),
+        ("accentGold", "mastheadBackground", 3.0),
+        ("heroInkText", "heroInkSurface", 4.5),
+        ("heroInkMuted", "heroInkSurface", 4.5),
+        ("terminalInk", "terminalSurface", 4.5),
+        ("terminalMuted", "terminalSurface", 4.5),
+        ("terminalInk", "terminalRowHighlight", 4.5),
+        ("terminalMuted", "terminalRowHighlight", 4.5),
+        ("accentGold", "terminalSurface", 3.0),
+        ("bullishTerracotta", "card", 4.5),
+        ("bullishTerracotta", "canvas", 4.5),
+        ("bullishTerracotta", "bullishTint", 4.5),
+        ("bearishCobalt", "card", 4.5),
+        ("bearishCobalt", "canvas", 4.5),
+        ("bearishCobalt", "bearishTint", 4.5),
+        ("positiveEmerald", "card", 4.5),
+        ("negativeCrimson", "card", 4.5),
+    ]
+
+    for palette_name in ("ivoryLight", "obsidianDark"):
+        m = re.search(rf"public static let {palette_name}\s*=\s*OptionPalette\((.*?)\n\s*\)", theme_text, re.S)
+        if not m:
+            report.fail(f"OptionBriefTheme.swift missing OptionPalette.{palette_name} definition")
+            return
+        colors: Dict[str, int] = {}
+        for km in re.finditer(r"(\w+):\s*Color\(hex:\s*0x([0-9A-Fa-f]{6})(?:,\s*alpha:\s*([0-9.]+))?\)", m.group(1)):
+            if km.group(3) is None:
+                colors[km.group(1)] = int(km.group(2), 16)
+
+        for fg_name, bg_name, threshold in required_pairs:
+            if fg_name not in colors or bg_name not in colors:
+                report.fail(f"OptionPalette.{palette_name} missing token for WCAG check: {fg_name} / {bg_name}")
+                contrast_failures += 1
+                continue
+            ratio = _wcag_contrast_ratio(colors[fg_name], colors[bg_name])
+            audited_pairs += 1
+            if threshold >= 4.5:
+                min_body_ratio = min(min_body_ratio, ratio)
+            if ratio < threshold:
+                report.fail(
+                    f"WCAG AA contrast failure in OptionPalette.{palette_name}: "
+                    f"{fg_name} (#{colors[fg_name]:06X}) on {bg_name} (#{colors[bg_name]:06X}) = {ratio:.2f}:1 (< {threshold:.1f}:1)"
+                )
+                contrast_failures += 1
+
+    if contrast_failures == 0 and audited_pairs > 0:
+        report.ok(
+            f"WCAG AA contrast audit passed across {audited_pairs} Ivory Light & Obsidian Dark pairs "
+            f"(minimum body/semantic ratio {min_body_ratio:.2f}:1 >= 4.50:1)"
+        )
 
 
 def verify_metadata(report: VerificationReport, bootstrap: bool) -> None:
@@ -872,7 +1049,7 @@ def verify_metadata(report: VerificationReport, bootstrap: bool) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="OptionBrief static, security, privacy, concurrency & CI verifier.")
+    parser = argparse.ArgumentParser(description="OptionBrief static, security, privacy, concurrency, contrast & CI verifier.")
     parser.add_argument(
         "--bootstrap",
         action="store_true",
@@ -884,6 +1061,7 @@ def main() -> int:
     verify_project_yml(report, bootstrap=args.bootstrap)
     verify_plists_entitlements_and_assets(report, bootstrap=args.bootstrap)
     swift_count = verify_swift_sources(report, bootstrap=args.bootstrap)
+    verify_wcag_contrast(report, bootstrap=args.bootstrap)
     scan_all_files_for_secrets(report)
     verify_ci_workflow_and_scripts(report, bootstrap=args.bootstrap)
     verify_metadata(report, bootstrap=args.bootstrap)

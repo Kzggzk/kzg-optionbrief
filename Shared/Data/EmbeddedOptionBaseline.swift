@@ -428,6 +428,74 @@ public enum EmbeddedOptionBaseline: Sendable {
     public static func defaultChangelog() -> [OptionChangelogEntry] {
         [
             OptionChangelogEntry(
+                id: "v1.10",
+                version: "1.10",
+                dateISO: "2026-12-21",
+                titleEN: "App Store Launch Edition, 185+ Unit Tests & Bilingual Release Metadata",
+                titleZH: "App Store 首发定稿、185+ 项测试与完整双语发行包",
+                highlightsEN: [
+                    "Finalized v1.10 (Build #11) App Store release packaging with polished bilingual EN/ZH descriptions, promotional copy, review guidance, and CA92.1-only privacy compliance.",
+                    "Expanded the automated verification suite to 185+ unit tests covering Desk aggregate telemetry, Trading Journal Markdown, full optionbrief:// deep links, WidgetKit cache sync, and 11-version changelog integrity.",
+                    "Verified end-to-end iPhone 16 Pro and iPad Pro 13\" M4 UI captures spanning all 6 lenses, Watchlist Desks 2.0, Surface Duel, and the complete 10-iteration chronicle."
+                ],
+                highlightsZH: [
+                    "完成 v1.10（Build #11）App Store 首发打包，完善中英双语应用介绍、宣传文案、审核说明与仅 CA92.1 隐私清单合规。",
+                    "自动化单元测试扩充至 185+ 项，全面覆盖观察席位聚合指标、交易复盘笔记 Markdown、全量 optionbrief:// 深度链接、小组件缓存同步与 11 版本更新日志。",
+                    "完成 iPhone 16 Pro 与 iPad Pro 13 英寸 M4 全流程界面验收，覆盖六大镜头、观察席位 2.0、期权链表面对决与完整十轮演进记录。"
+                ]
+            ),
+            OptionChangelogEntry(
+                id: "v1.09",
+                version: "1.09",
+                dateISO: "2026-12-21",
+                titleEN: "Red-Team WCAG AA Contrast Audit, Security Hardening & Live Showcase",
+                titleZH: "红队 WCAG AA 对比度审计、安全加固与交互原型升级",
+                highlightsEN: [
+                    "Programmatically audited and calibrated Warm Ivory Light and Obsidian Velvet Dark palette pairs to satisfy WCAG AA contrast across body text, tabular badges, and inverted hero surfaces.",
+                    "Hardened static release verification to enforce zero deprecated screen APIs, zero unfinished stub markers, strict WidgetKit target isolation, 1024×1024 opaque RGB App Icon compliance, and clean semantic versioning.",
+                    "Upgraded the standalone v1.10 interactive HTML Live Showcase prototype with floating obsidian masthead, Flow presets, GEX/OI Wall/IV Smile surface lab, Payoff IV/DTE sliders, and 1080×1350 Symbol Card preview."
+                ],
+                highlightsZH: [
+                    "以程序化相对亮度公式审计并微调暖象牙浅色与黑曜天鹅绒深色配色对，确保正文、数据徽章与深色报头满足 WCAG AA 对比度标准。",
+                    "加固静态验收脚本，自动核验零废弃屏幕接口调用、零未完成占位标记、小组件目标严格隔离、1024×1024 无透明通道图标及语义版本号规范。",
+                    "升级 v1.10 交互式 HTML 实时预览原型，完整呈现悬浮黑金报头、资金流快筛、GEX/OI 墙/隐波微笑、盈亏情景滑块与 1080×1350 单标的分享卡。"
+                ]
+            ),
+            OptionChangelogEntry(
+                id: "v1.08",
+                version: "1.08",
+                dateISO: "2026-12-21",
+                titleEN: "Watchlist Desks 2.0, Surface Duel & Trading Journal Markdown",
+                titleZH: "观察席位 2.0、期权链表面对决与交易复盘笔记导出",
+                highlightsEN: [
+                    "Added live Desk Aggregate Telemetry (total volume, notional premium, volume-weighted C/P ratio, warming breadth %, and top mover) across both Daily Report and Watchlist Desks.",
+                    "Upgraded 1v1 Symbol Duel with a side-by-side Market-Maker Surface Comparison card contrasting Max Pain, Dealer Net GEX, Gamma Flip, Call/Put OI Walls, ATM IV%, and 25Δ Skew.",
+                    "Shipped bilingual Trading Journal Markdown export combining market tape metrics, watchlist desk telemetry tables, and local symbol notes inside Watchlist Desks and Export Studio."
+                ],
+                highlightsZH: [
+                    "上线自选观察席位实时聚合指标（总成交量、总权利金、成交量加权 C/P 比、升温广度与异动领跑），同步展示于日报席位条与观察台管理页。",
+                    "双标的 1v1 对决新增做市商期权链表面对比卡片，并排对照最大痛点、净 GEX、Gamma 翻转位、OI 持仓墙、平值 IV 与 25Δ 偏度。",
+                    "推出中英双语交易复盘笔记 Markdown 一键导出，汇总当日总线、观察席位指标表与个人标的笔记，支持观察台与导出工坊直出。"
+                ]
+            ),
+            OptionChangelogEntry(
+                id: "v1.07",
+                version: "1.07",
+                dateISO: "2026-12-21",
+                titleEN: "WidgetKit 2.0 Flow Widget, Rotation Breadth & Atomic Sync",
+                titleZH: "WidgetKit 2.0 资金流小组件、轮动广度与原子快照同步",
+                highlightsEN: [
+                    "Launched OptionBriefFlowWidget (Small & Medium) surfacing today's Top 3 Options Flow prints with bullish/bearish rails, strategy tags, expiry pills, champagne-gold notional, and direct deep links.",
+                    "Upgraded OptionBriefPulseWidget Medium & Large layouts with live Warm/Cool Rotation Breadth and Intraday Risk Radar score alongside the 13-slot volume silhouette.",
+                    "Wired single-shot atomic WidgetKit snapshot syncing on date switches and live refreshes with strictly zero disk writes during cold launch."
+                ],
+                highlightsZH: [
+                    "全新推出 OptionBriefFlowWidget（小/中号桌面组件），直出当日 Top 3 期权异动资金流、多空指示条、策略标签、到期档位与香槟金名义金额，支持点击直达。",
+                    "升级 OptionBriefPulseWidget 中/大号组件，在 13 时段日内成交轮廓旁同步呈现冷暖轮动广度与日内风险雷达分值。",
+                    "在切日与实盘刷新完成后接入单次原子化小组件快照同步，严格维持冷启动零磁盘写入与低内存占用。"
+                ]
+            ),
+            OptionChangelogEntry(
                 id: "v1.06",
                 version: "1.06",
                 dateISO: "2026-12-21",

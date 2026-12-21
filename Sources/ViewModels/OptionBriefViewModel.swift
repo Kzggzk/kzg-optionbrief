@@ -1,6 +1,8 @@
 import Foundation
 import SwiftUI
+#if canImport(WidgetKit)
 import WidgetKit
+#endif
 
 // MARK: - Unified Modal Sheet Router Enum
 
@@ -204,7 +206,7 @@ public final class OptionBriefViewModel: ObservableObject {
         didSet {
             guard isBatchResetting == false else { return }
             OptionUserStore.saveLanguageRaw(language.rawValue, defaults: userDefaults)
-            WidgetCenter.shared.reloadAllTimelines()
+            reloadWidgetTimelines()
         }
     }
 
@@ -212,7 +214,7 @@ public final class OptionBriefViewModel: ObservableObject {
         didSet {
             guard isBatchResetting == false else { return }
             OptionUserStore.saveThemeModeRaw(themeMode.rawValue, defaults: userDefaults)
-            WidgetCenter.shared.reloadAllTimelines()
+            reloadWidgetTimelines()
         }
     }
 
@@ -316,6 +318,8 @@ public final class OptionBriefViewModel: ObservableObject {
     private var liveRefreshTask: Task<Void, Never>? = nil
     private var chainFetchTask: Task<Void, Never>? = nil
     private var bannerClearTask: Task<Void, Never>? = nil
+    private var widgetSyncTask: Task<Void, Never>? = nil
+    private var lastSyncedWidgetSignature: String? = nil
 
     // MARK: - Initializer (ZERO disk writes in init!)
 
@@ -590,6 +594,7 @@ public final class OptionBriefViewModel: ObservableObject {
         if trimmed != EmbeddedOptionBaseline.latestDateISO {
             liveStatus = .idle
         }
+        scheduleWidgetSnapshotSync(for: snapshot, debounceMilliseconds: 300, force: false)
     }
 
     public func stepSession(by delta: Int) {
@@ -674,11 +679,12 @@ public final class OptionBriefViewModel: ObservableObject {
             return true
 
         case "date":
-            guard let rawDate = pathSegments.first,
-                  allSessionDatesISO.contains(rawDate) else {
+            guard let rawDate = pathSegments.first else { return false }
+            let cleanDate = rawDate.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard allSessionDatesISO.contains(cleanDate) else {
                 return false
             }
-            selectDateISO(rawDate, playHaptic: false)
+            selectDateISO(cleanDate, playHaptic: false)
             return true
 
         case "chain":
@@ -699,7 +705,10 @@ public final class OptionBriefViewModel: ObservableObject {
                 return false
             }
             let right: String
-            if pathSegments.count >= 2, let second = MassiveAPIService.sanitizedSymbol(pathSegments[1]) {
+            if pathSegments.count >= 2 {
+                guard let second = MassiveAPIService.sanitizedSymbol(pathSegments[1]) else {
+                    return false
+                }
                 right = second
             } else {
                 right = defaultDuelOpponent(for: left)
@@ -723,7 +732,7 @@ public final class OptionBriefViewModel: ObservableObject {
             presentSheet(.alerts)
             return true
 
-        case "desks":
+        case "desks", "watchlists":
             presentSheet(.desks)
             return true
 
@@ -755,6 +764,7 @@ public final class OptionBriefViewModel: ObservableObject {
             liveStatus = .idle
             let baseline = EmbeddedOptionBaseline.snapshot(forDateISO: selectedDateISO)
             snapshot = OptionSnapshotCache.sanitize(baseline)
+            scheduleWidgetSnapshotSync(for: snapshot, debounceMilliseconds: 0, force: false)
             HapticsManager.shared.playRefreshComplete(isLive: false)
             return
         }
@@ -799,14 +809,14 @@ public final class OptionBriefViewModel: ObservableObject {
                         syncedAt: result.fetchedAt,
                         upstreamHost: result.upstreamHost
                     )
-                    _ = OptionSnapshotCache.save(self.snapshot, syncWidgetContainer: true)
-                    WidgetCenter.shared.reloadAllTimelines()
+                    self.scheduleWidgetSnapshotSync(for: self.snapshot, debounceMilliseconds: 0, force: true)
                     HapticsManager.shared.playRefreshComplete(isLive: true)
                 } else {
                     self.liveStatus = .fallback(
                         reasonEN: result.statusMessageEN,
                         reasonZH: result.statusMessageZH
                     )
+                    self.scheduleWidgetSnapshotSync(for: self.snapshot, debounceMilliseconds: 0, force: false)
                     HapticsManager.shared.playRefreshComplete(isLive: false)
                 }
                 self.isRefreshing = false
@@ -1227,9 +1237,12 @@ public final class OptionBriefViewModel: ObservableObject {
         selectedDateISO = fresh.dateISO
 
         isBatchResetting = false
+        widgetSyncTask?.cancel()
+        widgetSyncTask = nil
+        lastSyncedWidgetSignature = nil
         HapticsManager.shared.isEnabled = true
         recomputeTriggeredAlerts()
-        WidgetCenter.shared.reloadAllTimelines()
+        reloadWidgetTimelines()
         showTransientBanner(
             L10n.t("本地偏好已重置", "Local preferences reset", language)
         )
@@ -1424,6 +1437,19 @@ public final class OptionBriefViewModel: ObservableObject {
         return watchlists.first { $0.id == deskID }
     }
 
+    public func deskAggregateMetrics(for desk: WatchlistDesk) -> DeskAggregateMetrics {
+        OptionAnalyticsEngine.deskAggregateMetrics(desk: desk, rows: snapshot.allRankedRows)
+    }
+
+    public func tradingJournalMarkdown(language overrideLang: AppLanguage? = nil) -> String {
+        OptionAnalyticsEngine.formatTradingJournalMarkdown(
+            snapshot: snapshot,
+            notes: notes,
+            desks: watchlists,
+            languageIsChinese: (overrideLang ?? self.language) == .zhHans
+        )
+    }
+
     public func desksContaining(symbol: String) -> [WatchlistDesk] {
         let clean = normalizeSymbol(symbol)
         return watchlists.filter { desk in
@@ -1479,6 +1505,53 @@ public final class OptionBriefViewModel: ObservableObject {
     }
 
     // MARK: - Private Helpers
+
+    private func reloadWidgetTimelines() {
+        #if canImport(WidgetKit)
+        WidgetCenter.shared.reloadAllTimelines()
+        #endif
+    }
+
+    private func widgetSyncSignature(for target: OptionUniverseSnapshot) -> String {
+        let volTenth = OptionAnalyticsEngine.safeInt(target.totalVolumeTenK * 10.0)
+        let premTenth = OptionAnalyticsEngine.safeInt(target.totalPremiumBillions * 10.0)
+        let cpHundredth = OptionAnalyticsEngine.safeInt(target.overallCPRatio * 100.0)
+        return "\(target.dateISO)|\(target.dataSource.rawValue)|\(volTenth)|\(premTenth)|\(cpHundredth)"
+    }
+
+    /// Performs a single guarded atomic widget snapshot write + WidgetKit timeline reload.
+    /// Rapid date scrubs coalesce into a single debounced write; never invoked during `init()`.
+    private func scheduleWidgetSnapshotSync(
+        for target: OptionUniverseSnapshot,
+        debounceMilliseconds: Int,
+        force: Bool
+    ) {
+        guard isBatchResetting == false else { return }
+        widgetSyncTask?.cancel()
+        widgetSyncTask = nil
+
+        if debounceMilliseconds <= 0 {
+            let signature = widgetSyncSignature(for: target)
+            guard force || signature != lastSyncedWidgetSignature else { return }
+            lastSyncedWidgetSignature = signature
+            _ = OptionSnapshotCache.writeWidgetSnapshot(target)
+            reloadWidgetTimelines()
+            return
+        }
+
+        let delayMs = max(50, debounceMilliseconds)
+        widgetSyncTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(delayMs))
+            guard Task.isCancelled == false, let self else { return }
+            self.widgetSyncTask = nil
+            guard self.isBatchResetting == false else { return }
+            let latestSignature = self.widgetSyncSignature(for: self.snapshot)
+            guard force || latestSignature != self.lastSyncedWidgetSignature else { return }
+            self.lastSyncedWidgetSignature = latestSignature
+            _ = OptionSnapshotCache.writeWidgetSnapshot(self.snapshot)
+            self.reloadWidgetTimelines()
+        }
+    }
 
     private var filteredRotationSourceRows: [DailyOptionTickerRow] {
         var rows = snapshot.allRankedRows
