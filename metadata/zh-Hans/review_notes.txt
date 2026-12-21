@@ -1,0 +1,24 @@
+App Review Notes / 审核说明 — OptionBrief (com.kzg.optionbrief) — v1.00
+
+1. 完全免费的分析工具，无需登录、账号或内购（100% Free, Zero Login / Paywall）：
+   - OptionBrief 为完全免费的数据分析工具，无账号体系、无登录墙、无应用内购买或订阅。
+   - 首次启动即可立即体验全部 6 大分析透镜（总览 Overview、日报简表 Report、期权流 Flow、跨日趋势 Cross-Day、日内热力图与风险雷达 Intraday、四象限轮动 Rotation）、标的详情、策略收益实验室（Payoff Lab）、双标的对决、自定义席位、导出工作室（PNG/PDF）以及桌面/锁屏小组件。
+
+2. 内置 576 日离线历史基线（审核无需配置 API Key）：
+   - 应用内置完整的 576 个美股交易日历史基线数据（2024-05-17 至 2026-12-18）及示例期权链，审核团队在完全离线或受限网络环境下无需任何 API Key 即可完整测试全部图表、筛选器、历史日期回溯、收益曲线与导出功能。
+
+3. 可选 Massive.com 实时期权链接入（仅存系统 Keychain）：
+   - 已拥有 Massive.com（原 Polygon.io）数据密钥的用户，可按需在「设置 -> 数据源（Settings -> Massive Data Source）」中填入个人 API Key，经由 HTTPS 直接向 api.massive.com（备用 api.polygon.io）发起只读期权链、市场状态与希腊字母请求，或填写个人自建 HTTPS 中继代理地址。
+   - 用户填入的 API Key 仅存储在设备本地加密 iOS Keychain 中（kSecClassGenericPassword，kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly），绝不写入 UserDefaults，不上传至开发者服务器，并支持一键清除。
+   - 未配置密钥、密钥无效、触发限流或断网时，应用会清晰展示当前数据源状态徽章，并平稳保持在内置基线模式，不出现白屏或阻断。
+
+4. 严格的「非投资建议」免责声明：
+   - 本应用仅为信息与期权市场微结构教学可视化工具，不提供券商经纪、下单执行、资产托管、真实资金竞猜或个性化投资建议。设置页、收益实验室及导出简表均设有清晰免责声明。
+
+5. 隐私与系统权限合规：
+   - 零用户追踪、零广告 SDK、零第三方分析 SDK（NSPrivacyTracking = false，NSPrivacyCollectedDataTypes 为空）。
+   - 主应用与小组件 PrivacyInfo.xcprivacy 仅严格声明 CA92.1（UserDefaults）用于本地偏好、自选席位、笔记、提醒规则与快照缓存。
+   - 相册写入权限（NSPhotoLibraryAddUsageDescription）绝不在冷启动时申请，仅在用户于导出工作室主动点击「保存 PNG 至相册」时触发。
+
+6. 双语、明暗主题、iPad Pro 与小组件：
+   - 支持简体中文与 English、跟随系统 / 黑曜深色 / 暖象牙浅色主题即时切换；适配 iPhone 与 iPad Pro 双栏工作台，内嵌 WidgetKit 扩展（com.kzg.optionbrief.widget）并支持 optionbrief:// 深度链接。

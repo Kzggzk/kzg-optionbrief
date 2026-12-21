@@ -1,0 +1,33 @@
+OptionBrief (KZG Option House) distills US equity, ETF, and index options market microstructure into one disciplined financial monograph for iPhone and iPad Pro.
+
+Designed with editorial serif typography, tabular numerical precision, and two calibrated palettes—Warm Ivory Light and Obsidian Velvet Dark—OptionBrief organizes 576 historical trading sessions into six coherent analytical lenses without ads, hype, or account walls.
+
+SIX ANALYTICAL LENSES
+
+• Overview & Session Tape
+Read each trading session at a glance: total contract volume, premium notional, aggregate Call/Put ratio, Index / ETF / Single-Stock lane shares, cross-lane hedge splits, and 576-session historical percentiles across volume, premium intensity, and breadth.
+
+• Daily Sheet Report
+Inspect the structured US Options Minute Sheet covering Index Top 3 (SPY, QQQ, IWM), ETF Top 10, and Single-Stock Top 25 leaders with Call/Put ratios, LEAP (>12-week) ratios, average contract lot sizes, 20-day deltas, and dominant active contracts.
+
+• Flow Tape & Strategy Matrix
+Filter notable options prints by symbol, minimum premium, directional bias, expiration bucket (0DTE, 1W, 2W, Monthly, LEAP), and 15 structured strategy classifications across directional, income, spread, volatility, and multi-leg categories.
+
+• Cross-Day Trends (576-Session Archive)
+Scrub across 30D, 90D, 1Y, and full 576-session history. Review 5-day stage summaries, 5D/20D/60D cadence curves, closing-day confirmation signals, and 20D/60D range positioning to frame every session in historical context.
+
+• Intraday Heatmap & Risk Radar
+Examine market rhythm across all 13 half-hour trading slots (09:30–15:30 ET). Compare the Top-15 symbol intensity heatmap against 20-day averages, pinpoint peak volume shock and defensive Call/Put slots, and monitor opening, midday, and closing share balance alongside the 0–100 Intraday Risk Radar.
+
+• 4-Quadrant Rotation & Symbol Workbench
+Map ticker rotation across four volume-and-premium acceleration quadrants (Both Warming, Premium First, Volume First, Both Cooling) with capital confirmation rates. Tap any ticker for a 60D sparkline, intraday rhythm strip, Black-Scholes Greeks & multi-leg Strategy Payoff Lab, 1v1 Symbol Duel, custom watchlist desks, private thesis notes, and local threshold alerts.
+
+BUILT FOR IPHONE, IPAD PRO & OPTIONAL LIVE DATA
+
+• iPad Pro Dual-Pane Workstation: Work in an adaptive multi-column monograph layout on iPad with synchronized ticker inspection and full landscape/portrait precision.
+• Archival PNG & PDF Export: Generate clean, print-ready US Options Minute Sheet PNG images and multi-page vector PDF monographs in English or Simplified Chinese.
+• Home Screen & Lock Screen Widgets: Glance at session volume, Call/Put ratio, top leaders, and intraday rhythm bars via Small, Medium, Large, and Lock Screen widgets with instant deep links.
+• Offline-First + Optional Massive.com Live Chains: Explore the complete 576-session archive offline immediately with zero login. Optionally connect your own Massive.com API key—stored exclusively in the encrypted iOS Keychain—for live option chain snapshots, implied volatility, and Greeks.
+• Zero Tracking, Instant Bilingual Switch: Switch seamlessly between English and Simplified Chinese. No accounts, no ad SDKs, and zero personal data collection.
+
+DISCLAIMER: OptionBrief is strictly an informational and educational market analytics application. All statistics, historical aggregates, option chains, and Black-Scholes payoff visualizations are for research and educational reference only and do not constitute investment advice, brokerage services, or recommendations to buy or sell any security or derivative.

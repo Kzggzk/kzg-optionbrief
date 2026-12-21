@@ -1,0 +1,2877 @@
+import Foundation
+import SwiftUI
+import UIKit
+
+// MARK: - 1. MassiveSettingsSheet (Live Data Source, Keychain API Key, Preferences & Reset)
+
+@MainActor
+public struct MassiveSettingsSheet: View {
+    @ObservedObject var viewModel: OptionBriefViewModel
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    @State private var apiKeyDraft: String = ""
+    @State private var proxyURLDraft: String = ""
+    @State private var showResetConfirmation: Bool = false
+    @State private var showClearKeyConfirmation: Bool = false
+
+    public init(viewModel: OptionBriefViewModel) {
+        self.viewModel = viewModel
+    }
+
+    private var palette: OptionPalette {
+        OptionPalette.resolved(mode: viewModel.themeMode, systemScheme: colorScheme)
+    }
+
+    private var lang: AppLanguage {
+        viewModel.language
+    }
+
+    private var isChinese: Bool {
+        lang == .zhHans
+    }
+
+    public var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    dataSourceModeSection
+                    massiveKeychainSection
+                    kzgProxySection
+                    connectionTestSection
+                    displayPreferencesSection
+                    workspaceAndResetSection
+                }
+                .padding(.horizontal, horizontalSizeClass == .regular ? 20 : 14)
+                .padding(.vertical, 14)
+            }
+            .background(palette.canvas)
+            .navigationTitle(L10n.SettingsText.title(lang))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(L10n.CommonText.done(lang)) {
+                        viewModel.dismissActiveSheet()
+                    }
+                    .font(OptionTypography.cardTitle)
+                    .foregroundStyle(palette.accentGold)
+                    .accessibilityIdentifier("settings_close_btn")
+                }
+            }
+        }
+        .optionTheme(mode: viewModel.themeMode, systemScheme: colorScheme)
+        .onAppear {
+            proxyURLDraft = viewModel.configuredProxyURL
+        }
+        .confirmationDialog(
+            L10n.SettingsText.resetPreferences(lang),
+            isPresented: $showResetConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button(L10n.SettingsText.resetPreferences(lang), role: .destructive) {
+                viewModel.resetAllLocalPreferences()
+            }
+            Button(L10n.CommonText.cancel(lang), role: .cancel) {}
+        } message: {
+            Text(L10n.SettingsText.resetConfirm(lang))
+        }
+        .confirmationDialog(
+            L10n.MassiveAPIText.clearKey(lang),
+            isPresented: $showClearKeyConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button(L10n.MassiveAPIText.clearKey(lang), role: .destructive) {
+                apiKeyDraft = ""
+                _ = viewModel.clearMassiveAPIKey()
+            }
+            Button(L10n.CommonText.cancel(lang), role: .cancel) {}
+        } message: {
+            Text(L10n.t("将从本机 iOS 钥匙串永久移除已保存的 Massive API Key。", "Permanently removes your saved Massive API key from device Keychain.", lang))
+        }
+        .accessibilityIdentifier("massive_settings_sheet")
+    }
+
+    // MARK: Data Source Mode
+
+    private var dataSourceModeSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(L10n.MassiveAPIText.sectionTitle(lang))
+                    .font(OptionTypography.sheetTitle)
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                EditorialBadge(
+                    viewModel.liveStatus.badgeText(language: lang),
+                    tone: viewModel.liveStatus.isLive ? .positive : .gold,
+                    isMonospaced: true
+                )
+            }
+
+            Text(viewModel.liveStatus.detailText(language: lang))
+                .font(OptionTypography.caption)
+                .foregroundStyle(palette.inkSecondary)
+
+            VStack(spacing: 8) {
+                sourceModeCard(
+                    mode: .embeddedBaseline,
+                    title: L10n.MassiveAPIText.modeBaseline(lang),
+                    subtitle: L10n.t("内置 576 交易日离线归档 (2024-05-17 → 2026-12-18)，零网络依赖。", "Built-in 576-session offline archive (2024-05-17 to 2026-12-18), zero network dependency.", lang),
+                    icon: "internaldrive",
+                    id: "settings_mode_baseline"
+                )
+                sourceModeCard(
+                    mode: .massiveDirect,
+                    title: L10n.MassiveAPIText.modeDirect(lang),
+                    subtitle: L10n.t("使用本机钥匙串中的个人 Massive.com API Key 直连实时期权链。", "Direct live option chains using your personal Massive.com key stored in Keychain.", lang),
+                    icon: "bolt.horizontal.circle",
+                    id: "settings_mode_direct"
+                )
+                sourceModeCard(
+                    mode: .kzgProxy,
+                    title: L10n.MassiveAPIText.modeProxy(lang),
+                    subtitle: L10n.t("通过自建 KZG 安全中继网关拉取聚合快照，无需在手机端输入密钥。", "Connects to your KZG Cloud Proxy endpoint without storing an API key on device.", lang),
+                    icon: "network.badge.shield.half.filled",
+                    id: "settings_mode_proxy"
+                )
+            }
+        }
+        .editorialCard(accent: .gold, padding: 14)
+    }
+
+    private func sourceModeCard(
+        mode: DataSourceMode,
+        title: String,
+        subtitle: String,
+        icon: String,
+        id: String
+    ) -> some View {
+        let isSelected = viewModel.dataSourceMode == mode
+        return Button {
+            HapticsManager.shared.playFilterToggle()
+            viewModel.dataSourceMode = mode
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : icon)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(isSelected ? palette.accentGold : palette.inkMuted)
+                    .frame(width: 24, height: 24)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(OptionTypography.cardTitle)
+                        .foregroundStyle(palette.inkPrimary)
+                    Text(subtitle)
+                        .font(OptionTypography.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+            }
+            .padding(11)
+            .frame(minHeight: OptionTheme.minHitTarget)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(isSelected ? palette.surfaceElevated : palette.canvas.opacity(0.6))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(isSelected ? palette.accentGold : palette.hairline, lineWidth: isSelected ? 1.3 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
+    }
+
+    // MARK: Keychain API Key
+
+    private var massiveKeychainSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(L10n.MassiveAPIText.apiKeyLabel(lang))
+                    .font(OptionTypography.cardTitle)
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                EditorialBadge(
+                    viewModel.hasMassiveAPIKey
+                        ? L10n.t("钥匙串已存", "Saved in Keychain", lang)
+                        : L10n.t("未配置", "Not Set", lang),
+                    tone: viewModel.hasMassiveAPIKey ? .positive : .neutral,
+                    systemImage: viewModel.hasMassiveAPIKey ? "lock.shield.fill" : "key"
+                )
+            }
+
+            SecureField(L10n.MassiveAPIText.apiKeyPlaceholder(lang), text: $apiKeyDraft)
+                .font(OptionTypography.monoTable)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .padding(.horizontal, 12)
+                .frame(minHeight: OptionTheme.minHitTarget)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(palette.surfaceElevated)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(palette.hairlineStrong, lineWidth: 1)
+                )
+                .accessibilityIdentifier("settings_apikey_field")
+
+            HStack(spacing: 8) {
+                Button {
+                    let trimmed = apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard trimmed.isEmpty == false else { return }
+                    if viewModel.saveMassiveAPIKey(trimmed) {
+                        apiKeyDraft = ""
+                    }
+                } label: {
+                    Text(L10n.MassiveAPIText.saveKey(lang))
+                        .font(OptionTypography.eyebrow)
+                        .foregroundStyle(palette.accentGoldInk)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: OptionTheme.minHitTarget)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.accentGold))
+                }
+                .buttonStyle(.plain)
+                .disabled(apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityIdentifier("settings_save_key_btn")
+
+                if viewModel.hasMassiveAPIKey {
+                    Button {
+                        showClearKeyConfirmation = true
+                    } label: {
+                        Text(L10n.MassiveAPIText.clearKey(lang))
+                            .font(OptionTypography.eyebrow)
+                            .foregroundStyle(palette.negativeCrimson)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: OptionTheme.minHitTarget)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(palette.negativeCrimson.opacity(0.12))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("settings_delete_key_btn")
+                }
+            }
+
+            Text(L10n.MassiveAPIText.keychainNotice(lang))
+                .font(OptionTypography.micro)
+                .foregroundStyle(palette.inkMuted)
+        }
+        .editorialCard(accent: .cobalt, padding: 14)
+    }
+
+    // MARK: KZG Proxy URL
+
+    private var kzgProxySection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(L10n.t("KZG 代理网关地址", "KZG Cloud Proxy URL", lang))
+                    .font(OptionTypography.cardTitle)
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                if viewModel.configuredProxyURL.isEmpty == false {
+                    EditorialBadge(L10n.t("已配置", "Configured", lang), tone: .gold)
+                }
+            }
+
+            TextField("https://proxy.example.com", text: $proxyURLDraft)
+                .font(OptionTypography.monoTable)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .padding(.horizontal, 12)
+                .frame(minHeight: OptionTheme.minHitTarget)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.surfaceElevated))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(palette.hairlineStrong, lineWidth: 1))
+                .accessibilityIdentifier("settings_proxy_url_field")
+
+            HStack(spacing: 8) {
+                Button {
+                    _ = viewModel.saveProxyURL(proxyURLDraft)
+                } label: {
+                    Text(L10n.t("保存代理地址", "Save Proxy URL", lang))
+                        .font(OptionTypography.eyebrow)
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 40)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.surfaceElevated))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(palette.hairlineStrong, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+
+                if viewModel.configuredProxyURL.isEmpty == false {
+                    Button {
+                        proxyURLDraft = ""
+                        _ = viewModel.clearProxyURL()
+                    } label: {
+                        Text(L10n.CommonText.delete(lang))
+                            .font(OptionTypography.eyebrow)
+                            .foregroundStyle(palette.negativeCrimson)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 40)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.negativeCrimson.opacity(0.12)))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .editorialCard(accent: .none, padding: 14)
+    }
+
+    // MARK: Test Connection & Sync
+
+    private var connectionTestSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                Task {
+                    let keyOverride = apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let proxyOverride = proxyURLDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let test = await viewModel.testLiveConnection(
+                        mode: viewModel.dataSourceMode,
+                        apiKeyInput: keyOverride.isEmpty ? nil : keyOverride,
+                        proxyURLInput: proxyOverride.isEmpty ? nil : proxyOverride
+                    )
+                    if test.isSuccess && viewModel.dataSourceMode.isLive {
+                        await viewModel.refreshLiveData()
+                    }
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    if viewModel.isTestingConnection || viewModel.isRefreshing {
+                        ProgressView()
+                            .tint(palette.accentGoldInk)
+                    } else {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 14, weight: .bold))
+                    }
+                    Text(L10n.t("测试连接并同步行情", "Test Connection & Sync", lang))
+                        .font(OptionTypography.cardTitle)
+                }
+                .foregroundStyle(palette.accentGoldInk)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 48)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(palette.accentGold)
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(viewModel.isTestingConnection || viewModel.isRefreshing)
+            .accessibilityIdentifier("settings_test_sync_btn")
+
+            if let result = viewModel.lastConnectionTest {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        EditorialBadge(
+                            result.isSuccess
+                                ? L10n.t("连接成功", "CONNECTED", lang)
+                                : L10n.t("连接异常", "FAILED", lang),
+                            tone: result.isSuccess ? .positive : .bullish,
+                            systemImage: result.isSuccess ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+                        )
+                        Text(result.upstreamHost)
+                            .font(OptionTypography.monoMicro)
+                            .foregroundStyle(palette.inkSecondary)
+                            .lineLimit(1)
+                        Spacer()
+                        Text("\(result.latencyMs)ms")
+                            .font(OptionTypography.monoTableBold)
+                            .monospacedDigit()
+                            .foregroundStyle(palette.inkPrimary)
+                    }
+
+                    Text(isChinese ? result.messageZH : result.messageEN)
+                        .font(OptionTypography.caption)
+                        .foregroundStyle(palette.inkPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(result.isSuccess ? palette.positiveEmerald.opacity(0.10) : palette.bullishTint)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(result.isSuccess ? palette.positiveEmerald.opacity(0.35) : palette.bullishTerracotta.opacity(0.35), lineWidth: 1)
+                )
+            }
+        }
+    }
+
+    // MARK: Display Preferences (Theme, Language, Haptics, Watermark)
+
+    private var displayPreferencesSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L10n.t("视觉与编辑偏好", "APPEARANCE & PREFERENCES", lang))
+                .font(OptionTypography.eyebrow)
+                .foregroundStyle(palette.inkMuted)
+
+            // Theme Mode
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L10n.SettingsText.appearance(lang))
+                    .font(OptionTypography.bodyMedium)
+                    .foregroundStyle(palette.inkPrimary)
+                HStack(spacing: 8) {
+                    ForEach(OptionThemeMode.allCases) { mode in
+                        let selected = viewModel.themeMode == mode
+                        Button {
+                            HapticsManager.shared.playLensSwitch()
+                            viewModel.themeMode = mode
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: mode.symbolName)
+                                    .font(.system(size: 12, weight: .semibold))
+                                Text(mode.title(for: lang))
+                                    .font(OptionTypography.eyebrow)
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(selected ? palette.accentGoldInk : palette.inkSecondary)
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 38)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? palette.accentGold : palette.surfaceElevated))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("settings_theme_\(mode.rawValue)")
+                    }
+                }
+            }
+
+            HairlineDivider()
+
+            // Language
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L10n.SettingsText.language(lang))
+                    .font(OptionTypography.bodyMedium)
+                    .foregroundStyle(palette.inkPrimary)
+                HStack(spacing: 8) {
+                    ForEach(AppLanguage.allCases) { option in
+                        let selected = viewModel.language == option
+                        Button {
+                            HapticsManager.shared.playLensSwitch()
+                            viewModel.language = option
+                        } label: {
+                            Text(option.displayName)
+                                .font(OptionTypography.eyebrow)
+                                .foregroundStyle(selected ? palette.accentGoldInk : palette.inkSecondary)
+                                .frame(maxWidth: .infinity)
+                                .frame(minHeight: 38)
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? palette.accentGold : palette.surfaceElevated))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("settings_lang_\(option.rawValue)")
+                    }
+                }
+            }
+
+            HairlineDivider()
+
+            Toggle(isOn: $viewModel.hapticsEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.SettingsText.haptics(lang))
+                        .font(OptionTypography.bodyMedium)
+                        .foregroundStyle(palette.inkPrimary)
+                    Text(L10n.t("时间轴刻度、曲线拖动与卡片点击提供细腻触觉反馈。", "Tactile ticks on timeline scrub, chart crosshairs, and focus actions.", lang))
+                        .font(OptionTypography.micro)
+                        .foregroundStyle(palette.inkMuted)
+                }
+            }
+            .tint(palette.accentGold)
+
+            HairlineDivider()
+
+            Toggle(isOn: $viewModel.kzgWatermarkEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.t("导出研报 KZG 水印", "KZG Monograph Watermark", lang))
+                        .font(OptionTypography.bodyMedium)
+                        .foregroundStyle(palette.inkPrimary)
+                    Text(L10n.t("在 PNG 日报长图与 3 页 PDF 中保留 KZG 印章与落款。", "Includes KZG seal and editorial attribution on exported PNG/PDF reports.", lang))
+                        .font(OptionTypography.micro)
+                        .foregroundStyle(palette.inkMuted)
+                }
+            }
+            .tint(palette.accentGold)
+        }
+        .editorialCard(accent: .none, padding: 14)
+    }
+
+    // MARK: Changelog, Disclaimer & Reset
+
+    private var workspaceAndResetSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                viewModel.openChangelog()
+            } label: {
+                HStack {
+                    Image(systemName: "clock.badge.checkmark")
+                        .foregroundStyle(palette.accentGold)
+                    Text(L10n.ChangelogText.title(lang))
+                        .font(OptionTypography.bodyMedium)
+                        .foregroundStyle(palette.inkPrimary)
+                    Spacer()
+                    EditorialBadge("v1.00", tone: .gold, isMonospaced: true)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(palette.inkMuted)
+                }
+                .frame(minHeight: OptionTheme.minHitTarget)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("settings_changelog_btn")
+
+            HairlineDivider()
+
+            Text(L10n.BrandText.disclaimer(lang))
+                .font(OptionTypography.micro)
+                .foregroundStyle(palette.inkMuted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button {
+                showResetConfirmation = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.counterclockwise")
+                    Text(L10n.SettingsText.resetPreferences(lang))
+                        .font(OptionTypography.eyebrow)
+                }
+                .foregroundStyle(palette.negativeCrimson)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: OptionTheme.minHitTarget)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(palette.negativeCrimson.opacity(0.10))
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("settings_reset_btn")
+        }
+        .editorialCard(accent: .none, padding: 14)
+    }
+}
+
+// MARK: - 2. ExportStudioSheet (PNG Daily Sheet, 3-Page Vector PDF & Digest Share Studio)
+
+private struct ExportSharePayload: Identifiable, Sendable {
+    let id = UUID()
+    let fileURL: URL
+}
+
+@MainActor
+public struct ExportStudioSheet: View {
+    @ObservedObject var viewModel: OptionBriefViewModel
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    @State private var exportLanguage: AppLanguage = .zhHans
+    @State private var previewImage: UIImage? = nil
+    @State private var isRenderingPreview: Bool = false
+    @State private var isExporting: Bool = false
+    @State private var sharePayload: ExportSharePayload? = nil
+    @State private var statusBanner: String? = nil
+
+    public init(viewModel: OptionBriefViewModel) {
+        self.viewModel = viewModel
+    }
+
+    private var palette: OptionPalette {
+        OptionPalette.resolved(mode: viewModel.themeMode, systemScheme: colorScheme)
+    }
+
+    private var lang: AppLanguage {
+        viewModel.language
+    }
+
+    private var previewKey: String {
+        "\(viewModel.snapshot.dateISO)_\(exportLanguage.rawValue)_\(viewModel.kzgWatermarkEnabled)"
+    }
+
+    public var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    optionsCard
+                    actionsCard
+                    if let banner = statusBanner {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(palette.positiveEmerald)
+                            Text(banner)
+                                .font(OptionTypography.caption)
+                                .foregroundStyle(palette.inkPrimary)
+                            Spacer()
+                        }
+                        .padding(11)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(palette.positiveEmerald.opacity(0.12)))
+                    }
+                    previewCard
+                }
+                .padding(.horizontal, horizontalSizeClass == .regular ? 20 : 14)
+                .padding(.vertical, 14)
+            }
+            .background(palette.canvas)
+            .navigationTitle(L10n.ExportText.title(lang))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(L10n.CommonText.done(lang)) {
+                        viewModel.dismissActiveSheet()
+                    }
+                    .font(OptionTypography.cardTitle)
+                    .foregroundStyle(palette.accentGold)
+                    .accessibilityIdentifier("export_close_btn")
+                }
+            }
+        }
+        .optionTheme(mode: viewModel.themeMode, systemScheme: colorScheme)
+        .onAppear {
+            exportLanguage = viewModel.language
+        }
+        .task(id: previewKey) {
+            await renderPreview()
+        }
+        .sheet(item: $sharePayload) { payload in
+            ExportActivityShareSheet(items: [payload.fileURL])
+                .ignoresSafeArea()
+        }
+        .accessibilityIdentifier("export_studio_sheet")
+    }
+
+    private var optionsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(L10n.ExportText.exportLanguage(lang))
+                    .font(OptionTypography.cardTitle)
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                HStack(spacing: 6) {
+                    ForEach(AppLanguage.allCases) { option in
+                        let selected = exportLanguage == option
+                        Button {
+                            HapticsManager.shared.playFilterToggle()
+                            exportLanguage = option
+                        } label: {
+                            Text(option == .zhHans ? "中文" : "EN")
+                                .font(OptionTypography.eyebrow)
+                                .foregroundStyle(selected ? palette.accentGoldInk : palette.inkSecondary)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 34)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(selected ? palette.accentGold : palette.surfaceElevated)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            HairlineDivider()
+
+            Toggle(isOn: $viewModel.kzgWatermarkEnabled) {
+                Text(L10n.t("包含 KZG 印章与落款水印", "Include KZG Seal & Attribution", lang))
+                    .font(OptionTypography.bodyMedium)
+                    .foregroundStyle(palette.inkPrimary)
+            }
+            .tint(palette.accentGold)
+        }
+        .editorialCard(accent: .gold, padding: 14)
+    }
+
+    private var actionsCard: some View {
+        VStack(spacing: 10) {
+            Button {
+                Task { await exportPNG() }
+            } label: {
+                HStack(spacing: 8) {
+                    if isExporting {
+                        ProgressView().tint(palette.accentGoldInk)
+                    } else {
+                        Image(systemName: "photo.badge.arrow.down")
+                            .font(.system(size: 15, weight: .semibold))
+                    }
+                    Text(L10n.t("导出高清日报长图 PNG", "Export High-DPI PNG", lang))
+                        .font(OptionTypography.cardTitle)
+                }
+                .foregroundStyle(palette.accentGoldInk)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 48)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(palette.accentGold))
+            }
+            .buttonStyle(.plain)
+            .disabled(isExporting)
+            .accessibilityIdentifier("export_png_btn")
+
+            HStack(spacing: 10) {
+                Button {
+                    Task { await exportPDF() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "doc.richtext")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(L10n.t("导出 3 页 PDF 研报", "Export 3-Page PDF", lang))
+                            .font(OptionTypography.eyebrow)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .foregroundStyle(palette.inkPrimary)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: OptionTheme.minHitTarget)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(palette.card))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(palette.goldHairline, lineWidth: 1.1))
+                }
+                .buttonStyle(.plain)
+                .disabled(isExporting)
+                .accessibilityIdentifier("export_pdf_btn")
+
+                Button {
+                    UIPasteboard.general.string = viewModel.textDigest(language: exportLanguage)
+                    HapticsManager.shared.playExportSuccess()
+                    statusBanner = L10n.t("文字简报已复制到剪贴板", "Text digest copied to clipboard", lang)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(L10n.ExportText.copyDigest(lang))
+                            .font(OptionTypography.eyebrow)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .foregroundStyle(palette.inkPrimary)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: OptionTheme.minHitTarget)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(palette.card))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(palette.hairlineStrong, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("export_copy_digest_btn")
+            }
+        }
+    }
+
+    private var previewCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(L10n.t("日报长图实时预览", "LIVE DAILY SHEET PREVIEW", lang))
+                    .font(OptionTypography.eyebrow)
+                    .foregroundStyle(palette.inkMuted)
+                Spacer()
+                EditorialBadge(viewModel.snapshot.dateISO, tone: .neutral, isMonospaced: true)
+            }
+
+            if let image = previewImage {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(palette.hairlineStrong, lineWidth: 1)
+                    )
+            } else {
+                HStack(spacing: 10) {
+                    ProgressView().tint(palette.accentGold)
+                    Text(L10n.t("正在排版渲染高清样张...", "Rendering archival sheet preview...", lang))
+                        .font(OptionTypography.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 180)
+            }
+        }
+        .editorialCard(accent: .none, padding: 14)
+    }
+
+    private func renderPreview() async {
+        isRenderingPreview = true
+        let snap = viewModel.snapshot
+        let targetLang = exportLanguage
+        let wm = viewModel.kzgWatermarkEnabled
+        let pngData = await OptionReportRenderer.renderDailySheetPNGAsync(
+            snapshot: snap,
+            language: targetLang,
+            watermark: wm,
+            scale: 1.0
+        )
+        previewImage = UIImage(data: pngData)
+        isRenderingPreview = false
+    }
+
+    private func exportPNG() async {
+        isExporting = true
+        defer { isExporting = false }
+        let snap = viewModel.snapshot
+        let targetLang = exportLanguage
+        let wm = viewModel.kzgWatermarkEnabled
+        let data = await OptionReportRenderer.renderDailySheetPNGAsync(
+            snapshot: snap,
+            language: targetLang,
+            watermark: wm,
+            scale: 2.0
+        )
+        let slug = targetLang == .zhHans ? "zh" : "en"
+        let filename = "kzg-option-house-\(snap.dateISO)-\(slug).png"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+        do {
+            try data.write(to: url, options: .atomic)
+            HapticsManager.shared.playExportSuccess()
+            statusBanner = L10n.ExportText.exportedSuccess(lang)
+            sharePayload = ExportSharePayload(fileURL: url)
+        } catch {
+            HapticsManager.shared.playError()
+            statusBanner = error.localizedDescription
+        }
+    }
+
+    private func exportPDF() async {
+        isExporting = true
+        defer { isExporting = false }
+        let snap = viewModel.snapshot
+        let targetLang = exportLanguage
+        let wm = viewModel.kzgWatermarkEnabled
+        let data = await OptionReportRenderer.renderMonographPDFAsync(
+            snapshot: snap,
+            language: targetLang,
+            watermark: wm
+        )
+        let slug = targetLang == .zhHans ? "zh" : "en"
+        let filename = "kzg-option-house-\(snap.dateISO)-monograph-\(slug).pdf"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+        do {
+            try data.write(to: url, options: .atomic)
+            HapticsManager.shared.playExportSuccess()
+            statusBanner = L10n.t("3 页 PDF 研报已生成，可直接分享或打印", "3-page PDF monograph ready to share or print", lang)
+            sharePayload = ExportSharePayload(fileURL: url)
+        } catch {
+            HapticsManager.shared.playError()
+            statusBanner = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - Safe iPad-Anchored UIActivityViewController Bridge
+
+private struct ExportActivityShareSheet: UIViewControllerRepresentable {
+    let items: [URL]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        if let popover = controller.popoverPresentationController {
+            popover.permittedArrowDirections = []
+            let windowScenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            let activeScene = windowScenes.first(where: { $0.activationState == .foregroundActive }) ?? windowScenes.first
+            if let window = activeScene?.windows.first(where: { $0.isKeyWindow }) ?? activeScene?.windows.first,
+               let hostView = window.rootViewController?.view {
+                popover.sourceView = hostView
+                popover.sourceRect = CGRect(x: hostView.bounds.midX, y: hostView.bounds.midY, width: 1, height: 1)
+            } else {
+                popover.sourceRect = CGRect(x: 200, y: 200, width: 1, height: 1)
+            }
+        }
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+// MARK: - 3. AlertsSheet (Custom Anomaly Alert Rules & Triggered Telemetry)
+
+@MainActor
+public struct AlertsSheet: View {
+    @ObservedObject var viewModel: OptionBriefViewModel
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    @State private var draftSymbol: String = "NVDA"
+    @State private var draftMetric: OptionAlertMetric = .cpRatio
+    @State private var draftComparator: OptionAlertOperator = .greaterThanOrEqual
+    @State private var draftThresholdText: String = "2.5"
+    @State private var draftNote: String = ""
+
+    public init(viewModel: OptionBriefViewModel) {
+        self.viewModel = viewModel
+    }
+
+    private var palette: OptionPalette {
+        OptionPalette.resolved(mode: viewModel.themeMode, systemScheme: colorScheme)
+    }
+
+    private var lang: AppLanguage {
+        viewModel.language
+    }
+
+    private var isChinese: Bool {
+        lang == .zhHans
+    }
+
+    public var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    triggeredSection
+                    createRuleSection
+                    allRulesSection
+                }
+                .padding(.horizontal, horizontalSizeClass == .regular ? 20 : 14)
+                .padding(.vertical, 14)
+            }
+            .background(palette.canvas)
+            .navigationTitle(L10n.SettingsText.alerts(lang))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(L10n.CommonText.done(lang)) {
+                        viewModel.dismissActiveSheet()
+                    }
+                    .font(OptionTypography.cardTitle)
+                    .foregroundStyle(palette.accentGold)
+                    .accessibilityIdentifier("alerts_close_btn")
+                }
+            }
+        }
+        .optionTheme(mode: viewModel.themeMode, systemScheme: colorScheme)
+        .accessibilityIdentifier("alerts_sheet")
+    }
+
+    private var triggeredSection: some View {
+        let triggered = viewModel.triggeredAlertRules
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(L10n.t("当日已触发异动", "TRIGGERED ON SESSION", lang))
+                    .font(OptionTypography.eyebrow)
+                    .foregroundStyle(palette.inkMuted)
+                Spacer()
+                EditorialBadge(
+                    "\(triggered.count) \(L10n.t("条触发", "active", lang))",
+                    tone: triggered.isEmpty ? .neutral : .bullish,
+                    isMonospaced: true
+                )
+            }
+
+            if triggered.isEmpty {
+                Text(L10n.t("当前交易日 \(viewModel.snapshot.dateISO) 暂无已触发规则。", "No alert rules triggered on \(viewModel.snapshot.dateISO).", lang))
+                    .font(OptionTypography.caption)
+                    .foregroundStyle(palette.inkSecondary)
+            } else {
+                ForEach(triggered) { rule in
+                    Button {
+                        viewModel.openSymbolFocus(rule.symbol)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "bell.badge.fill")
+                                .foregroundStyle(palette.bullishTerracotta)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(rule.symbol) · \(isChinese ? rule.metric.titleZH : rule.metric.titleEN) \(rule.comparator.symbol) \(formatThreshold(rule.threshold))")
+                                    .font(OptionTypography.monoTableBold)
+                                    .monospacedDigit()
+                                    .foregroundStyle(palette.inkPrimary)
+                                if rule.note.isEmpty == false {
+                                    Text(rule.note)
+                                        .font(OptionTypography.micro)
+                                        .foregroundStyle(palette.inkSecondary)
+                                }
+                            }
+                            Spacer()
+                            if let row = viewModel.snapshot.row(for: rule.symbol) {
+                                Text(liveMetricText(metric: rule.metric, row: row))
+                                    .font(OptionTypography.monoMetric)
+                                    .monospacedDigit()
+                                    .foregroundStyle(palette.bullishTerracotta)
+                            }
+                        }
+                        .padding(10)
+                        .frame(minHeight: OptionTheme.minHitTarget)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.bullishTint))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .editorialCard(accent: triggered.isEmpty ? .none : .terracotta, padding: 14)
+    }
+
+    private var createRuleSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(L10n.t("新建异动监控规则", "CREATE ANOMALY RULE", lang))
+                .font(OptionTypography.eyebrow)
+                .foregroundStyle(palette.inkMuted)
+
+            HStack(spacing: 8) {
+                Menu {
+                    ForEach(viewModel.snapshot.allKnownRows) { row in
+                        Button(row.symbol) { draftSymbol = row.symbol }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(draftSymbol)
+                            .font(OptionTypography.monoMetric)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .bold))
+                    }
+                    .foregroundStyle(palette.inkPrimary)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: OptionTheme.minHitTarget)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.surfaceElevated))
+                }
+
+                Menu {
+                    ForEach(OptionAlertMetric.allCases) { metric in
+                        Button(isChinese ? metric.titleZH : metric.titleEN) { draftMetric = metric }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(isChinese ? draftMetric.titleZH : draftMetric.titleEN)
+                            .font(OptionTypography.eyebrow)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .bold))
+                    }
+                    .foregroundStyle(palette.inkPrimary)
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: OptionTheme.minHitTarget)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.surfaceElevated))
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    HapticsManager.shared.playFilterToggle()
+                    draftComparator = (draftComparator == .greaterThanOrEqual) ? .lessThanOrEqual : .greaterThanOrEqual
+                } label: {
+                    Text(draftComparator.symbol)
+                        .font(OptionTypography.kpiCompact)
+                        .foregroundStyle(palette.accentGoldInk)
+                        .frame(width: OptionTheme.minHitTarget, height: OptionTheme.minHitTarget)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.accentGold))
+                }
+                .buttonStyle(.plain)
+
+                TextField(L10n.t("阈值，如 2.5", "Threshold, e.g. 2.5", lang), text: $draftThresholdText)
+                    .font(OptionTypography.monoMetric)
+                    .keyboardType(.decimalPad)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: OptionTheme.minHitTarget)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.surfaceElevated))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(palette.hairlineStrong, lineWidth: 1))
+            }
+
+            TextField(L10n.t("备注（可选，如 Call 追击预警）", "Note (optional, e.g. Call chase threshold)", lang), text: $draftNote)
+                .font(OptionTypography.body)
+                .padding(.horizontal, 12)
+                .frame(minHeight: OptionTheme.minHitTarget)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.surfaceElevated))
+
+            Button {
+                let cleaned = draftThresholdText.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let parsed = Double(cleaned), parsed.isFinite else {
+                    HapticsManager.shared.playWarning()
+                    return
+                }
+                let rule = OptionAlertRule(
+                    symbol: draftSymbol,
+                    metric: draftMetric,
+                    comparator: draftComparator,
+                    threshold: parsed,
+                    isEnabled: true,
+                    note: draftNote.trimmingCharacters(in: .whitespacesAndNewlines)
+                )
+                viewModel.upsertAlertRule(rule)
+                draftNote = ""
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "plus.circle.fill")
+                    Text(L10n.t("添加异动规则", "Add Alert Rule", lang))
+                        .font(OptionTypography.cardTitle)
+                }
+                .foregroundStyle(palette.accentGoldInk)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: OptionTheme.minHitTarget)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(palette.accentGold))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("alerts_add_rule_btn")
+        }
+        .editorialCard(accent: .gold, padding: 14)
+    }
+
+    private var allRulesSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("\(L10n.t("全部本地规则", "ALL LOCAL RULES", lang)) (\(viewModel.alerts.count))")
+                .font(OptionTypography.eyebrow)
+                .foregroundStyle(palette.inkMuted)
+
+            if viewModel.alerts.isEmpty {
+                Text(L10n.t("尚未创建异动规则。", "No alert rules configured.", lang))
+                    .font(OptionTypography.caption)
+                    .foregroundStyle(palette.inkMuted)
+            } else {
+                ForEach(viewModel.alerts) { rule in
+                    let isHit = viewModel.triggeredAlertRules.contains { $0.id == rule.id }
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(rule.symbol)
+                                    .font(OptionTypography.cardTitle)
+                                    .foregroundStyle(palette.inkPrimary)
+                                if isHit {
+                                    EditorialBadge(L10n.t("已触发", "HIT", lang), tone: .bullish)
+                                }
+                            }
+                            Text("\(isChinese ? rule.metric.titleZH : rule.metric.titleEN) \(rule.comparator.symbol) \(formatThreshold(rule.threshold))")
+                                .font(OptionTypography.monoMicro)
+                                .monospacedDigit()
+                                .foregroundStyle(palette.inkSecondary)
+                            if rule.note.isEmpty == false {
+                                Text(rule.note)
+                                    .font(OptionTypography.micro)
+                                    .foregroundStyle(palette.inkMuted)
+                            }
+                        }
+
+                        Spacer(minLength: 6)
+
+                        Toggle("", isOn: Binding(
+                            get: { rule.isEnabled },
+                            set: { _ in viewModel.toggleAlertRule(id: rule.id) }
+                        ))
+                        .labelsHidden()
+                        .tint(palette.accentGold)
+
+                        Button {
+                            viewModel.deleteAlertRule(id: rule.id)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(palette.inkMuted)
+                                .frame(width: 36, height: 36)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.vertical, 6)
+                    if rule.id != viewModel.alerts.last?.id {
+                        HairlineDivider()
+                    }
+                }
+            }
+        }
+        .editorialCard(accent: .none, padding: 14)
+    }
+
+    private func formatThreshold(_ value: Double) -> String {
+        let safe = OptionAnalyticsEngine.finite(value)
+        return safe.truncatingRemainder(dividingBy: 1) == 0 ? String(format: "%.0f", safe) : String(format: "%.2f", safe)
+    }
+
+    private func liveMetricText(metric: OptionAlertMetric, row: DailyOptionTickerRow) -> String {
+        switch metric {
+        case .volumeTenK: return OptionAnalyticsEngine.safeFormatVolumeTenK(row.volumeTenK, isChinese: isChinese)
+        case .cpRatio: return "CP \(OptionAnalyticsEngine.safeFormatCP(row.cpRatio))"
+        case .premiumMillions: return OptionAnalyticsEngine.safeFormatPremium(millions: row.premiumMillions)
+        case .volDelta20DPct: return OptionAnalyticsEngine.safeFormatPct(row.volDelta20DPct)
+        case .leapCPRatio: return "LEAP \(OptionAnalyticsEngine.safeFormatCP(row.leapCPRatio))"
+        }
+    }
+}
+
+// MARK: - 4. WatchlistDesksSheet (Create, Edit, Delete & Filter Custom Watchlist Desks)
+
+@MainActor
+public struct WatchlistDesksSheet: View {
+    @ObservedObject var viewModel: OptionBriefViewModel
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    @State private var editingDeskID: String? = nil
+    @State private var deskNameDraft: String = ""
+    @State private var deskIconDraft: String = "star.fill"
+    @State private var selectedSymbols: Set<String> = ["NVDA", "SPY", "QQQ"]
+
+    private let iconChoices: [String] = [
+        "star.fill", "bolt.fill", "cpu.fill", "shield.fill",
+        "chart.line.uptrend.xyaxis", "building.columns.fill", "flame.fill", "globe"
+    ]
+
+    public init(viewModel: OptionBriefViewModel) {
+        self.viewModel = viewModel
+    }
+
+    private var palette: OptionPalette {
+        OptionPalette.resolved(mode: viewModel.themeMode, systemScheme: colorScheme)
+    }
+
+    private var lang: AppLanguage {
+        viewModel.language
+    }
+
+    public var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    deskEditorCard
+                    savedDesksSection
+                }
+                .padding(.horizontal, horizontalSizeClass == .regular ? 20 : 14)
+                .padding(.vertical, 14)
+            }
+            .background(palette.canvas)
+            .navigationTitle(L10n.SettingsText.watchlists(lang))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(L10n.CommonText.done(lang)) {
+                        viewModel.dismissActiveSheet()
+                    }
+                    .font(OptionTypography.cardTitle)
+                    .foregroundStyle(palette.accentGold)
+                    .accessibilityIdentifier("desks_close_btn")
+                }
+            }
+        }
+        .optionTheme(mode: viewModel.themeMode, systemScheme: colorScheme)
+        .accessibilityIdentifier("watchlist_desks_sheet")
+    }
+
+    private var deskEditorCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(editingDeskID == nil
+                     ? L10n.t("新建观察台", "CREATE WATCHLIST DESK", lang)
+                     : L10n.t("编辑观察台", "EDIT WATCHLIST DESK", lang))
+                    .font(OptionTypography.eyebrow)
+                    .foregroundStyle(palette.inkMuted)
+                Spacer()
+                if editingDeskID != nil {
+                    Button(L10n.CommonText.cancel(lang)) {
+                        editingDeskID = nil
+                        deskNameDraft = ""
+                        selectedSymbols = ["NVDA", "SPY", "QQQ"]
+                    }
+                    .font(OptionTypography.micro)
+                    .foregroundStyle(palette.inkSecondary)
+                }
+            }
+
+            TextField(L10n.t("观察台名称，如 AI 芯片主线", "Desk name, e.g. AI Semis Core", lang), text: $deskNameDraft)
+                .font(OptionTypography.bodyMedium)
+                .padding(.horizontal, 12)
+                .frame(minHeight: OptionTheme.minHitTarget)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.surfaceElevated))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(palette.hairlineStrong, lineWidth: 1))
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(iconChoices, id: \.self) { icon in
+                        let isChosen = deskIconDraft == icon
+                        Button {
+                            HapticsManager.shared.playSelection()
+                            deskIconDraft = icon
+                        } label: {
+                            Image(systemName: icon)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(isChosen ? palette.accentGoldInk : palette.inkSecondary)
+                                .frame(width: 38, height: 38)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(isChosen ? palette.accentGold : palette.surfaceElevated)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            Text("\(L10n.t("选择标的", "Select Symbols", lang)) (\(selectedSymbols.count))")
+                .font(OptionTypography.micro)
+                .foregroundStyle(palette.inkMuted)
+
+            let cols = [GridItem(.adaptive(minimum: 64), spacing: 6)]
+            LazyVGrid(columns: cols, spacing: 6) {
+                ForEach(viewModel.snapshot.allKnownRows) { row in
+                    let isPicked = selectedSymbols.contains(row.symbol)
+                    Button {
+                        HapticsManager.shared.playFilterToggle()
+                        if isPicked {
+                            selectedSymbols.remove(row.symbol)
+                        } else {
+                            selectedSymbols.insert(row.symbol)
+                        }
+                    } label: {
+                        Text(row.symbol)
+                            .font(OptionTypography.monoContract)
+                            .foregroundStyle(isPicked ? palette.accentGoldInk : palette.inkPrimary)
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 34)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(isPicked ? palette.accentGold : palette.surfaceElevated)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Button {
+                let cleanName = deskNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard cleanName.isEmpty == false, selectedSymbols.isEmpty == false else {
+                    HapticsManager.shared.playWarning()
+                    return
+                }
+                let desk = WatchlistDesk(
+                    id: editingDeskID ?? UUID().uuidString,
+                    name: cleanName,
+                    iconName: deskIconDraft,
+                    symbols: selectedSymbols.sorted()
+                )
+                viewModel.upsertWatchlistDesk(desk)
+                editingDeskID = nil
+                deskNameDraft = ""
+                selectedSymbols = ["NVDA", "SPY", "QQQ"]
+            } label: {
+                Text(editingDeskID == nil
+                     ? L10n.t("保存新观察台", "Save New Desk", lang)
+                     : L10n.t("更新观察台", "Update Desk", lang))
+                    .font(OptionTypography.cardTitle)
+                    .foregroundStyle(palette.accentGoldInk)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: OptionTheme.minHitTarget)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(palette.accentGold))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("desks_save_btn")
+        }
+        .editorialCard(accent: .gold, padding: 14)
+    }
+
+    private var savedDesksSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("\(L10n.t("已保存观察台", "SAVED DESKS", lang)) (\(viewModel.watchlists.count))")
+                    .font(OptionTypography.eyebrow)
+                    .foregroundStyle(palette.inkMuted)
+                Spacer()
+                if viewModel.activeDeskFilterID != nil {
+                    Button(L10n.t("清除筛选", "Clear Filter", lang)) {
+                        HapticsManager.shared.playFilterToggle()
+                        viewModel.activeDeskFilterID = nil
+                    }
+                    .font(OptionTypography.micro)
+                    .foregroundStyle(palette.accentGold)
+                }
+            }
+
+            ForEach(viewModel.watchlists) { desk in
+                let isActive = viewModel.activeDeskFilterID == desk.id
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: desk.iconName)
+                            .foregroundStyle(palette.accentGold)
+                        Text(desk.name)
+                            .font(OptionTypography.cardTitle)
+                            .foregroundStyle(palette.inkPrimary)
+                        EditorialBadge("\(desk.symbols.count)", tone: .neutral, isMonospaced: true)
+                        Spacer()
+                        Button {
+                            HapticsManager.shared.playFilterToggle()
+                            viewModel.activeDeskFilterID = isActive ? nil : desk.id
+                        } label: {
+                            Text(isActive ? L10n.t("已启用", "Active", lang) : L10n.t("筛选", "Filter", lang))
+                                .font(OptionTypography.micro)
+                                .foregroundStyle(isActive ? palette.accentGoldInk : palette.inkPrimary)
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: 32)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(isActive ? palette.accentGold : palette.surfaceElevated)
+                                )
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            editingDeskID = desk.id
+                            deskNameDraft = desk.name
+                            deskIconDraft = desk.iconName
+                            selectedSymbols = Set(desk.symbols)
+                        } label: {
+                            Image(systemName: "pencil")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(palette.inkSecondary)
+                                .frame(width: 34, height: 34)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            viewModel.deleteWatchlistDesk(id: desk.id)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(palette.inkMuted)
+                                .frame(width: 34, height: 34)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(desk.symbols, id: \.self) { sym in
+                                Button {
+                                    viewModel.openSymbolFocus(sym)
+                                } label: {
+                                    Text(sym)
+                                        .font(OptionTypography.monoContract)
+                                        .foregroundStyle(palette.inkPrimary)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(palette.surfaceElevated))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                .editorialCard(accent: isActive ? .gold : .none, padding: 12, isSelected: isActive)
+            }
+        }
+    }
+}
+
+// MARK: - 5. UniversalSearchSheet (Instant Ticker, Contract, Flow & Lens Search)
+
+@MainActor
+public struct UniversalSearchSheet: View {
+    @ObservedObject var viewModel: OptionBriefViewModel
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    @State private var query: String = ""
+
+    public init(viewModel: OptionBriefViewModel) {
+        self.viewModel = viewModel
+    }
+
+    private var palette: OptionPalette {
+        OptionPalette.resolved(mode: viewModel.themeMode, systemScheme: colorScheme)
+    }
+
+    private var lang: AppLanguage {
+        viewModel.language
+    }
+
+    private var isChinese: Bool {
+        lang == .zhHans
+    }
+
+    private var matchingLenses: [OptionLensTab] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if trimmed.isEmpty { return OptionLensTab.allCases }
+        return OptionLensTab.allCases.filter { tab in
+            tab.titleEN.lowercased().contains(trimmed) || tab.titleZH.contains(trimmed)
+        }
+    }
+
+    private var matchingRows: [DailyOptionTickerRow] {
+        viewModel.searchResults(for: query)
+    }
+
+    private var matchingFlows: [OptionFlowEntry] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.isEmpty == false else { return [] }
+        return Array(OptionAnalyticsEngine.filterFlow(viewModel.snapshot.flowEntries, searchQuery: trimmed).prefix(8))
+    }
+
+    public var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    searchFieldBar
+
+                    if matchingLenses.isEmpty == false {
+                        lensesQuickJumpSection
+                    }
+
+                    tickersSection
+
+                    if matchingFlows.isEmpty == false {
+                        flowMatchesSection
+                    }
+                }
+                .padding(.horizontal, horizontalSizeClass == .regular ? 20 : 14)
+                .padding(.vertical, 12)
+            }
+            .background(palette.canvas)
+            .navigationTitle(L10n.CommonText.search(lang))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(L10n.CommonText.done(lang)) {
+                        viewModel.dismissActiveSheet()
+                    }
+                    .font(OptionTypography.cardTitle)
+                    .foregroundStyle(palette.accentGold)
+                    .accessibilityIdentifier("search_close_btn")
+                }
+            }
+        }
+        .optionTheme(mode: viewModel.themeMode, systemScheme: colorScheme)
+        .onAppear {
+            query = viewModel.globalSearchQuery
+        }
+        .accessibilityIdentifier("universal_search_sheet")
+    }
+
+    private var searchFieldBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(palette.accentGold)
+            TextField(
+                L10n.t("搜索 40 只标的、合约代码或 6 大视图...", "Search 40 tickers, contracts, or lenses...", lang),
+                text: $query
+            )
+            .font(OptionTypography.bodyMedium)
+            .textInputAutocapitalization(.characters)
+            .autocorrectionDisabled()
+            .onChange(of: query) { _, newValue in
+                viewModel.globalSearchQuery = newValue
+            }
+            .accessibilityIdentifier("universal_search_field")
+
+            if query.isEmpty == false {
+                Button {
+                    query = ""
+                    viewModel.globalSearchQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(palette.inkMuted)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: OptionTheme.minHitTarget)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(palette.card))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(palette.goldHairline, lineWidth: 1.2))
+    }
+
+    private var lensesQuickJumpSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L10n.t("六大核心视图", "NAVIGATION LENSES", lang))
+                .font(OptionTypography.eyebrow)
+                .foregroundStyle(palette.inkMuted)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(matchingLenses) { lens in
+                        Button {
+                            viewModel.selectLens(lens)
+                            viewModel.dismissActiveSheet()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: lens.systemImage)
+                                    .font(.system(size: 12, weight: .semibold))
+                                Text(isChinese ? lens.titleZH : lens.titleEN)
+                                    .font(OptionTypography.eyebrow)
+                            }
+                            .foregroundStyle(viewModel.selectedLens == lens ? palette.accentGoldInk : palette.inkPrimary)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 38)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(viewModel.selectedLens == lens ? palette.accentGold : palette.card)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(palette.hairline, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private var tickersSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("\(L10n.t("标的与最热合约", "SYMBOLS & HOTTEST CONTRACTS", lang)) (\(matchingRows.count))")
+                .font(OptionTypography.eyebrow)
+                .foregroundStyle(palette.inkMuted)
+
+            if matchingRows.isEmpty {
+                Text(L10n.t("无匹配标的或合约。", "No matching symbols or contracts.", lang))
+                    .font(OptionTypography.caption)
+                    .foregroundStyle(palette.inkMuted)
+                    .padding(.vertical, 12)
+            } else {
+                LazyVStack(spacing: 8) {
+                    ForEach(matchingRows) { row in
+                        HStack(spacing: 10) {
+                            Button {
+                                viewModel.openSymbolFocus(row.symbol)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(row.symbol)
+                                            .font(OptionTypography.cardTitle)
+                                            .foregroundStyle(palette.inkPrimary)
+                                        EditorialBadge(isChinese ? row.lane.titleZH : row.lane.titleEN, tone: .neutral)
+                                        Text("CP \(OptionAnalyticsEngine.safeFormatCP(row.cpRatio))")
+                                            .font(OptionTypography.monoMicro)
+                                            .monospacedDigit()
+                                            .foregroundStyle(HeatColorScale.cpRatioAccent(cpRatio: row.cpRatio, palette: palette))
+                                    }
+                                    Text("\(OptionAnalyticsEngine.safeFormatVolumeTenK(row.volumeTenK, isChinese: isChinese)) · \(OptionAnalyticsEngine.safeFormatPremium(millions: row.premiumMillions)) · \(row.topContract) \(row.topContractDTE)")
+                                        .font(OptionTypography.monoMicro)
+                                        .monospacedDigit()
+                                        .foregroundStyle(palette.inkSecondary)
+                                        .lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                viewModel.openOptionChain(for: row.symbol)
+                            } label: {
+                                Text(L10n.t("链", "Chain", lang))
+                                    .font(OptionTypography.micro)
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .padding(.horizontal, 9)
+                                    .frame(minHeight: 34)
+                                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(palette.surfaceElevated))
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                viewModel.openPayoffLab(for: row.symbol)
+                            } label: {
+                                Text(L10n.t("盈亏", "Payoff", lang))
+                                    .font(OptionTypography.micro)
+                                    .foregroundStyle(palette.accentGoldInk)
+                                    .padding(.horizontal, 9)
+                                    .frame(minHeight: 34)
+                                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(palette.accentGold))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .editorialCard(accent: row.isWarming ? .terracotta : .cobalt, padding: 11)
+                    }
+                }
+            }
+        }
+    }
+
+    private var flowMatchesSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L10n.t("匹配资金流大单", "MATCHING FLOW PRINTS", lang))
+                .font(OptionTypography.eyebrow)
+                .foregroundStyle(palette.inkMuted)
+
+            ForEach(matchingFlows) { entry in
+                Button {
+                    viewModel.openSymbolFocus(entry.symbol)
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(entry.time)
+                            .font(OptionTypography.monoMicro)
+                            .foregroundStyle(palette.inkMuted)
+                        Text(entry.symbol)
+                            .font(OptionTypography.cardTitle)
+                            .foregroundStyle(palette.inkPrimary)
+                        Text(entry.strategyText)
+                            .font(OptionTypography.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                            .lineLimit(1)
+                        Spacer()
+                        Text(OptionAnalyticsEngine.safeFormatPremium(millions: entry.premiumMillions))
+                            .font(OptionTypography.monoTableBold)
+                            .monospacedDigit()
+                            .foregroundStyle(palette.accentGold)
+                    }
+                    .editorialCard(accent: entry.isBullish ? .terracotta : .cobalt, padding: 10)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+// MARK: - 6. ChangelogSheet (Version History v1.00+)
+
+@MainActor
+public struct ChangelogSheet: View {
+    @ObservedObject var viewModel: OptionBriefViewModel
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    public init(viewModel: OptionBriefViewModel) {
+        self.viewModel = viewModel
+    }
+
+    private var palette: OptionPalette {
+        OptionPalette.resolved(mode: viewModel.themeMode, systemScheme: colorScheme)
+    }
+
+    private var lang: AppLanguage {
+        viewModel.language
+    }
+
+    private var isChinese: Bool {
+        lang == .zhHans
+    }
+
+    public var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 12) {
+                        KZGMonogramSeal(style: .masthead, size: 42)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(L10n.BrandText.mastheadTitle)
+                                .font(OptionTypography.mastheadTitle)
+                                .foregroundStyle(palette.heroInkText)
+                            Text(L10n.ChangelogText.subtitle(lang))
+                                .font(OptionTypography.caption)
+                                .foregroundStyle(palette.heroInkMuted)
+                        }
+                        Spacer()
+                    }
+                    .editorialCard(accent: .gold, padding: 14, isInvertedHero: true)
+
+                    ForEach(viewModel.changelog) { entry in
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                EditorialBadge("v\(entry.version)", tone: .gold, isMonospaced: true)
+                                Text(entry.dateISO)
+                                    .font(OptionTypography.monoMicro)
+                                    .foregroundStyle(palette.inkMuted)
+                                Spacer()
+                            }
+                            Text(isChinese ? entry.titleZH : entry.titleEN)
+                                .font(OptionTypography.sheetTitle)
+                                .foregroundStyle(palette.inkPrimary)
+
+                            VStack(alignment: .leading, spacing: 7) {
+                                ForEach(isChinese ? entry.highlightsZH : entry.highlightsEN, id: \.self) { bullet in
+                                    HStack(alignment: .top, spacing: 8) {
+                                        Circle()
+                                            .fill(palette.accentGold)
+                                            .frame(width: 5, height: 5)
+                                            .padding(.top, 6)
+                                        Text(bullet)
+                                            .font(OptionTypography.body)
+                                            .foregroundStyle(palette.inkSecondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                            }
+                        }
+                        .editorialCard(accent: .gold, padding: 14)
+                    }
+
+                    Text("\(L10n.TradingCalendarText.subtitle(lang)) · \(viewModel.snapshot.dataVersionLabel)")
+                        .font(OptionTypography.monoMicro)
+                        .foregroundStyle(palette.inkMuted)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                }
+                .padding(.horizontal, horizontalSizeClass == .regular ? 20 : 14)
+                .padding(.vertical, 14)
+            }
+            .background(palette.canvas)
+            .navigationTitle(L10n.ChangelogText.title(lang))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(L10n.CommonText.done(lang)) {
+                        viewModel.dismissActiveSheet()
+                    }
+                    .font(OptionTypography.cardTitle)
+                    .foregroundStyle(palette.accentGold)
+                    .accessibilityIdentifier("changelog_close_btn")
+                }
+            }
+        }
+        .optionTheme(mode: viewModel.themeMode, systemScheme: colorScheme)
+        .accessibilityIdentifier("changelog_sheet")
+    }
+}
+
+// MARK: - 7. OptionReportRenderer (Pure UIKit High-DPI PNG + Async Deadlock-Free 3-Page Vector PDF)
+
+public enum OptionReportRenderer: Sendable {
+
+    // Archival Light Monograph Sheet Palette (Fixed across UI Light/Dark modes)
+    private static let paperColor = UIColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+    private static let inkColor = UIColor(red: 0.075, green: 0.094, blue: 0.125, alpha: 1.0)          // #131820
+    private static let secondaryInk = UIColor(red: 0.333, green: 0.361, blue: 0.408, alpha: 1.0)      // #555C68
+    private static let mutedInk = UIColor(red: 0.478, green: 0.506, blue: 0.561, alpha: 1.0)          // #7A818F
+    private static let ruleColor = UIColor(red: 0.902, green: 0.886, blue: 0.847, alpha: 1.0)         // #E6E2D8
+    private static let headerBgColor = UIColor(red: 0.957, green: 0.961, blue: 0.969, alpha: 1.0)     // #F4F5F7
+    private static let cobaltBarColor = UIColor(red: 0.231, green: 0.388, blue: 0.549, alpha: 1.0)    // #3B638C
+    private static let goldAccent = UIColor(red: 0.714, green: 0.533, blue: 0.204, alpha: 1.0)        // #B68834
+    private static let terracottaAccent = UIColor(red: 0.788, green: 0.322, blue: 0.196, alpha: 1.0)  // #C95232
+    private static let emeraldAccent = UIColor(red: 0.180, green: 0.490, blue: 0.357, alpha: 1.0)     // #2E7D5B
+
+    private static let sheetRampUIColors: [UIColor] = [
+        UIColor(red: 0.929, green: 0.949, blue: 0.969, alpha: 1.0), // #EDF2F7
+        UIColor(red: 0.835, green: 0.882, blue: 0.925, alpha: 1.0), // #D5E1EC
+        UIColor(red: 0.698, green: 0.784, blue: 0.863, alpha: 1.0), // #B2C8DC
+        UIColor(red: 0.518, green: 0.651, blue: 0.773, alpha: 1.0), // #84A6C5
+        UIColor(red: 0.322, green: 0.490, blue: 0.651, alpha: 1.0), // #527DA6
+        UIColor(red: 0.149, green: 0.310, blue: 0.467, alpha: 1.0)  // #264F77
+    ]
+
+    // MARK: Public API — High-DPI Daily Sheet PNG
+
+    /// Renders a crisp 1120pt-wide high-DPI `UIImage` faithfully reproducing `kzg-option-house-YYYY-MM-DD.png`.
+    public static func renderDailySheetImage(
+        snapshot: OptionUniverseSnapshot,
+        language: AppLanguage = .zhHans,
+        watermark: Bool = true,
+        scale: CGFloat = 2.0
+    ) -> UIImage {
+        let safeScale = scale.isFinite ? min(max(scale, 1.0), 3.0) : 2.0
+        let width: CGFloat = 1120.0
+        let margin: CGFloat = 36.0
+        let contentW = width - margin * 2.0
+
+        let indexRows = Array(snapshot.indexRows.prefix(3))
+        let heatmapRows = Array(snapshot.intradayHeatmapTop15.prefix(15))
+        let etfRows = Array(snapshot.etfRows.prefix(10))
+        let stockRows = Array(snapshot.stockRows.prefix(25))
+
+        let rowH: CGFloat = 26.0
+        let heatRowH: CGFloat = 24.0
+        let totalHeight: CGFloat = 32.0
+            + 72.0 + 20.0                                              // Masthead
+            + 26.0 + 28.0 + CGFloat(max(1, indexRows.count)) * 28.0 + 24.0  // Index Options
+            + 26.0 + 162.0 + 24.0                                      // Intraday Distribution
+            + 26.0 + 24.0 + CGFloat(max(1, heatmapRows.count)) * heatRowH + 26.0 // Top 15 Heatmap
+            + 26.0 + 28.0 + CGFloat(max(1, etfRows.count)) * rowH + 26.0    // ETF Top 10
+            + 26.0 + 28.0 + CGFloat(max(1, stockRows.count)) * rowH + 24.0  // Stock Top 25
+            + 68.0                                                     // Footer + bottom pad
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = safeScale
+        format.opaque = true
+
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: totalHeight), format: format)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            paperColor.setFill()
+            cg.fill(CGRect(x: 0, y: 0, width: width, height: totalHeight))
+
+            var y: CGFloat = 32.0
+            let watermarkText = watermark ? L10n.BrandText.curatedBy(language) : "OptionBrief · Market Microstructure"
+
+            // --- Masthead ---
+            drawText(
+                L10n.ReportText.sheetTitle(snapshot.dateISO, language),
+                in: CGRect(x: margin, y: y, width: contentW - 80, height: 34),
+                font: .systemFont(ofSize: 24, weight: .bold),
+                color: inkColor,
+                alignment: .left
+            )
+            drawText(
+                watermarkText,
+                in: CGRect(x: margin, y: y + 36, width: contentW - 80, height: 20),
+                font: .systemFont(ofSize: 13, weight: .regular),
+                color: mutedInk,
+                alignment: .left
+            )
+
+            if watermark {
+                let sealRect = CGRect(x: width - margin - 62, y: y + 4, width: 62, height: 42)
+                let sealPath = UIBezierPath(roundedRect: sealRect, cornerRadius: 5)
+                paperColor.setFill()
+                sealPath.fill()
+                ruleColor.setStroke()
+                sealPath.lineWidth = 1.4
+                sealPath.stroke()
+                drawText(
+                    "KZG",
+                    in: sealRect.offsetBy(dx: 0, dy: 10),
+                    font: .systemFont(ofSize: 16, weight: .bold),
+                    color: inkColor,
+                    alignment: .center
+                )
+            }
+
+            y += 68.0
+            drawHorizontalRule(cg: cg, x: margin, y: y, width: contentW, thickness: 1.0)
+            y += 22.0
+
+            // --- Section 1: Index Options ---
+            drawSectionHeader(
+                title: L10n.ReportText.indexOptions(language),
+                watermark: watermark ? watermarkText : "",
+                x: margin,
+                y: y,
+                width: contentW
+            )
+            y += 26.0
+
+            let idxColX: [CGFloat] = [margin, margin + 220, margin + 620, margin + 840]
+            let idxColW: [CGFloat] = [210, 390, 210, contentW - 840]
+            fillRect(cg: cg, rect: CGRect(x: margin, y: y, width: contentW, height: 28), color: headerBgColor)
+            drawText(L10n.ReportText.colRank(language), in: CGRect(x: idxColX[0] + 10, y: y + 6, width: idxColW[0] - 12, height: 18), font: .systemFont(ofSize: 12, weight: .semibold), color: inkColor, alignment: .left)
+            drawText(L10n.ReportText.colSymbol(language), in: CGRect(x: idxColX[1] + 6, y: y + 6, width: idxColW[1] - 12, height: 18), font: .systemFont(ofSize: 12, weight: .semibold), color: inkColor, alignment: .left)
+            drawText(L10n.ReportText.colVolumeUnit(language), in: CGRect(x: idxColX[2], y: y + 6, width: idxColW[2] - 10, height: 18), font: .systemFont(ofSize: 12, weight: .semibold), color: inkColor, alignment: .right)
+            drawText(L10n.ReportText.colCPRatio(language), in: CGRect(x: idxColX[3], y: y + 6, width: idxColW[3] - 12, height: 18), font: .systemFont(ofSize: 12, weight: .semibold), color: inkColor, alignment: .right)
+            y += 28.0
+
+            for row in indexRows {
+                let cpCellRect = CGRect(x: idxColX[3], y: y, width: idxColW[3], height: 28)
+                let (cpFill, cpInk) = rampColorAndInk(forCP: row.cpRatio)
+                fillRect(cg: cg, rect: cpCellRect, color: cpFill)
+                drawText("\(row.rank)", in: CGRect(x: idxColX[0] + 10, y: y + 6, width: idxColW[0] - 12, height: 18), font: .monospacedDigitSystemFont(ofSize: 12.5, weight: .regular), color: secondaryInk, alignment: .left)
+                drawText(row.symbol, in: CGRect(x: idxColX[1] + 6, y: y + 6, width: idxColW[1] - 12, height: 18), font: .systemFont(ofSize: 13, weight: .bold), color: inkColor, alignment: .left)
+                drawText(formatComma1(row.volumeTenK), in: CGRect(x: idxColX[2], y: y + 6, width: idxColW[2] - 10, height: 18), font: .monospacedDigitSystemFont(ofSize: 12.5, weight: .medium), color: inkColor, alignment: .right)
+                drawText(OptionAnalyticsEngine.safeFormatCP(row.cpRatio), in: CGRect(x: idxColX[3], y: y + 6, width: idxColW[3] - 12, height: 18), font: .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold), color: cpInk, alignment: .right)
+                y += 28.0
+                drawHorizontalRule(cg: cg, x: margin, y: y, width: contentW, thickness: 0.7)
+            }
+            y += 24.0
+
+            // --- Section 2: Intraday Volume Distribution (13 Bars) ---
+            drawSectionHeader(
+                title: L10n.ReportText.intradayDistribution(language),
+                watermark: watermark ? watermarkText : "",
+                x: margin,
+                y: y,
+                width: contentW
+            )
+            y += 26.0
+            drawIntradayBarChart(
+                cg: cg,
+                buckets: snapshot.intradayBuckets,
+                rect: CGRect(x: margin, y: y, width: contentW, height: 156),
+                language: language
+            )
+            y += 186.0
+
+            // --- Section 3: Intraday Heatmap Top 15 (15 × 13) ---
+            drawSectionHeader(
+                title: L10n.ReportText.intradayHeatmapTop15(language),
+                watermark: watermark ? watermarkText : "",
+                x: margin,
+                y: y,
+                width: contentW
+            )
+            y += 26.0
+            drawIntradayHeatmapTable(
+                cg: cg,
+                rows: heatmapRows,
+                x: margin,
+                y: y,
+                width: contentW,
+                rowHeight: heatRowH,
+                language: language
+            )
+            y += 24.0 + CGFloat(max(1, heatmapRows.count)) * heatRowH + 26.0
+
+            // --- Section 4: ETF Options Top 10 ---
+            drawSectionHeader(
+                title: L10n.ReportText.etfOptionsTop10(language),
+                watermark: watermark ? watermarkText : "",
+                x: margin,
+                y: y,
+                width: contentW
+            )
+            y += 26.0
+            y = drawRankedTable(
+                cg: cg,
+                rows: etfRows,
+                x: margin,
+                startY: y,
+                width: contentW,
+                rowHeight: rowH,
+                language: language
+            )
+            y += 26.0
+
+            // --- Section 5: Single-Stock Options Top 25 ---
+            drawSectionHeader(
+                title: L10n.ReportText.singleStockTop25(language),
+                watermark: watermark ? watermarkText : "",
+                x: margin,
+                y: y,
+                width: contentW
+            )
+            y += 26.0
+            y = drawRankedTable(
+                cg: cg,
+                rows: stockRows,
+                x: margin,
+                startY: y,
+                width: contentW,
+                rowHeight: rowH,
+                language: language
+            )
+            y += 22.0
+
+            // --- Footer & Footnote ---
+            drawHorizontalRule(cg: cg, x: margin, y: y, width: contentW, thickness: 1.0)
+            y += 12.0
+            drawText(
+                L10n.ReportText.leapFootnote(language),
+                in: CGRect(x: margin, y: y, width: contentW, height: 18),
+                font: .systemFont(ofSize: 11, weight: .regular),
+                color: mutedInk,
+                alignment: .left
+            )
+            if watermark {
+                drawText(
+                    L10n.BrandText.curatedFooter(language),
+                    in: CGRect(x: margin, y: y + 20, width: contentW, height: 18),
+                    font: .systemFont(ofSize: 11.5, weight: .semibold),
+                    color: secondaryInk,
+                    alignment: .right
+                )
+            }
+        }
+    }
+
+    /// Returns crisp encoded PNG `Data` for the Daily Sheet (validates non-empty PNG output).
+    public static func renderDailySheetPNG(
+        snapshot: OptionUniverseSnapshot,
+        language: AppLanguage = .zhHans,
+        watermark: Bool = true,
+        scale: CGFloat = 2.0
+    ) -> Data {
+        let image = renderDailySheetImage(
+            snapshot: snapshot,
+            language: language,
+            watermark: watermark,
+            scale: scale
+        )
+        return image.pngData() ?? Data()
+    }
+
+    /// Async off-main-thread wrapper returning high-DPI Daily Sheet PNG bytes.
+    public static func renderDailySheetPNGAsync(
+        snapshot: OptionUniverseSnapshot,
+        language: AppLanguage = .zhHans,
+        watermark: Bool = true,
+        scale: CGFloat = 2.0
+    ) async -> Data {
+        await Task.detached(priority: .userInitiated) {
+            renderDailySheetPNG(snapshot: snapshot, language: language, watermark: watermark, scale: scale)
+        }.value
+    }
+
+    // MARK: Public API — Async Deadlock-Free 3-Page Vector Institutional PDF Monograph
+
+    /// Renders a 3-page pure-vector US Letter PDF monograph completely off the main thread.
+    /// Zero `UIImage` / JPEG encoding inside the `UIGraphicsPDFRenderer.pdfData` closure guarantees zero deadlock.
+    public static func renderMonographPDFAsync(
+        snapshot: OptionUniverseSnapshot,
+        language: AppLanguage = .zhHans,
+        watermark: Bool = true
+    ) async -> Data {
+        await Task.detached(priority: .userInitiated) {
+            renderMonographPDFSync(snapshot: snapshot, language: language, watermark: watermark)
+        }.value
+    }
+
+    private static func renderMonographPDFSync(
+        snapshot: OptionUniverseSnapshot,
+        language: AppLanguage,
+        watermark: Bool
+    ) -> Data {
+        let pageRect = CGRect(x: 0, y: 0, width: 612, height: 792) // US Letter Portrait
+        let margin: CGFloat = 34
+        let contentW = pageRect.width - margin * 2
+
+        let format = UIGraphicsPDFRendererFormat()
+        format.documentInfo = [
+            kCGPDFContextCreator as String: "OptionBrief · KZG Option House",
+            kCGPDFContextAuthor as String: watermark ? "KZG Option House" : "OptionBrief",
+            kCGPDFContextTitle as String: L10n.ReportText.sheetTitle(snapshot.dateISO, language)
+        ]
+
+        let percentiles = OptionAnalyticsEngine.sessionPercentiles(snapshot: snapshot)
+        let riskRadar = OptionAnalyticsEngine.intradayRiskRadar(
+            buckets: snapshot.intradayBuckets,
+            top15: snapshot.intradayHeatmapTop15
+        )
+        let rotation = OptionAnalyticsEngine.rotationAnalytics(rows: snapshot.allRankedRows)
+        let fiveDay = OptionAnalyticsEngine.fiveDayStageSummary(snapshot.crossDayHistory)
+        let isZH = language == .zhHans
+
+        let renderer = UIGraphicsPDFRenderer(bounds: pageRect, format: format)
+        return renderer.pdfData { ctx in
+            // =====================================================================
+            // PAGE 1: Session Tape & Daily Sheet Summary
+            // =====================================================================
+            ctx.beginPage()
+            let cg1 = ctx.cgContext
+            paperColor.setFill()
+            cg1.fill(pageRect)
+
+            drawPDFPageHeader(
+                cg: cg1,
+                pageNumber: 1,
+                subtitle: L10n.t("第 1 页 · 交易日总线与每日分钟简报", "Page 1 · Session Tape & Daily Sheet", language),
+                dateISO: snapshot.dateISO,
+                watermark: watermark,
+                margin: margin,
+                width: contentW
+            )
+
+            var y: CGFloat = 94
+            // Hero Editorial Headline Box
+            fillRect(cg: cg1, rect: CGRect(x: margin, y: y, width: contentW, height: 64), color: inkColor)
+            fillRect(cg: cg1, rect: CGRect(x: margin, y: y, width: 3.5, height: 64), color: goldAccent)
+            drawText(
+                isZH ? snapshot.digest.headlineZH : snapshot.digest.headlineEN,
+                in: CGRect(x: margin + 14, y: y + 10, width: contentW - 24, height: 24),
+                font: .systemFont(ofSize: 15, weight: .bold),
+                color: paperColor,
+                alignment: .left
+            )
+            drawText(
+                isZH ? snapshot.digest.subtitleZH : snapshot.digest.subtitleEN,
+                in: CGRect(x: margin + 14, y: y + 36, width: contentW - 24, height: 18),
+                font: .monospacedDigitSystemFont(ofSize: 10, weight: .regular),
+                color: UIColor(white: 0.80, alpha: 1.0),
+                alignment: .left
+            )
+            y += 76
+
+            // 4 KPI Summary Strip
+            let kpiW = (contentW - 18) / 4.0
+            let kpis: [(String, String, String)] = [
+                (
+                    L10n.OverviewText.totalOptionVolume(language),
+                    OptionAnalyticsEngine.safeFormatVolumeTenK(snapshot.totalVolumeTenK, isChinese: isZH),
+                    "vs prev \(OptionAnalyticsEngine.safeFormatPct(snapshot.volumeVsPrevPct)) · #\(percentiles.volume.highRank)/\(percentiles.totalSessions)"
+                ),
+                (
+                    L10n.OverviewText.premiumNotional(language),
+                    OptionAnalyticsEngine.safeFormatPremium(billions: snapshot.totalPremiumBillions),
+                    "P\(String(format: "%.1f", percentiles.premium.percentile)) · #\(percentiles.premium.highRank)"
+                ),
+                (
+                    L10n.OverviewText.callPutVolume(language),
+                    OptionAnalyticsEngine.safeFormatCP(snapshot.overallCPRatio),
+                    "P\(String(format: "%.1f", percentiles.cpRatio.percentile)) · Stock CP \(OptionAnalyticsEngine.safeFormatCP(snapshot.stockLane.cpRatio))"
+                ),
+                (
+                    L10n.OverviewText.dominantLane(language),
+                    isZH ? snapshot.dominantLane.lane.titleZH : snapshot.dominantLane.lane.titleEN,
+                    String(format: "Idx %.1f%% · ETF %.1f%% · Stk %.1f%%", snapshot.indexLane.sharePct, snapshot.etfLane.sharePct, snapshot.stockLane.sharePct)
+                )
+            ]
+            for (idx, item) in kpis.enumerated() {
+                let bx = margin + CGFloat(idx) * (kpiW + 6)
+                let box = CGRect(x: bx, y: y, width: kpiW, height: 54)
+                fillRect(cg: cg1, rect: box, color: headerBgColor)
+                fillRect(cg: cg1, rect: CGRect(x: bx, y: y, width: 2.5, height: 54), color: idx == 0 ? terracottaAccent : goldAccent)
+                drawText(item.0, in: CGRect(x: bx + 8, y: y + 6, width: kpiW - 12, height: 12), font: .systemFont(ofSize: 8.5, weight: .semibold), color: mutedInk, alignment: .left)
+                drawText(item.1, in: CGRect(x: bx + 8, y: y + 20, width: kpiW - 12, height: 16), font: .monospacedDigitSystemFont(ofSize: 12.5, weight: .bold), color: inkColor, alignment: .left)
+                drawText(item.2, in: CGRect(x: bx + 8, y: y + 38, width: kpiW - 12, height: 12), font: .monospacedDigitSystemFont(ofSize: 7.5, weight: .regular), color: secondaryInk, alignment: .left)
+            }
+            y += 66
+
+            // Intraday 13-Bar Distribution (Vector)
+            drawText(
+                L10n.ReportText.intradayDistribution(language),
+                in: CGRect(x: margin, y: y, width: contentW, height: 16),
+                font: .systemFont(ofSize: 11, weight: .bold),
+                color: inkColor,
+                alignment: .left
+            )
+            y += 18
+            drawIntradayBarChart(
+                cg: cg1,
+                buckets: snapshot.intradayBuckets,
+                rect: CGRect(x: margin, y: y, width: contentW, height: 108),
+                language: language
+            )
+            y += 120
+
+            // Top Active Leaders Table (Index 3 + Top 12 Stocks/ETFs)
+            drawText(
+                L10n.t("核心指数与高活性标的榜单", "Leading Index, ETF & Single-Stock Options", language),
+                in: CGRect(x: margin, y: y, width: contentW, height: 16),
+                font: .systemFont(ofSize: 11, weight: .bold),
+                color: inkColor,
+                alignment: .left
+            )
+            y += 18
+            let summaryRows = Array(snapshot.indexRows.prefix(3))
+                + Array(snapshot.etfRows.prefix(4))
+                + Array(snapshot.stockRows.prefix(10))
+            _ = drawCompactPDFTable(
+                cg: cg1,
+                rows: summaryRows,
+                x: margin,
+                startY: y,
+                width: contentW,
+                rowHeight: 19.5,
+                language: language
+            )
+
+            drawPDFPageFooter(cg: cg1, pageRect: pageRect, margin: margin, language: language, watermark: watermark)
+
+            // =====================================================================
+            // PAGE 2: Options Flow & Intraday Risk Radar
+            // =====================================================================
+            ctx.beginPage()
+            let cg2 = ctx.cgContext
+            paperColor.setFill()
+            cg2.fill(pageRect)
+
+            drawPDFPageHeader(
+                cg: cg2,
+                pageNumber: 2,
+                subtitle: L10n.t("第 2 页 · 期权资金流与日内风险雷达", "Page 2 · Options Flow & Intraday Risk Radar", language),
+                dateISO: snapshot.dateISO,
+                watermark: watermark,
+                margin: margin,
+                width: contentW
+            )
+
+            var y2: CGFloat = 94
+            // Risk Radar Summary Bar
+            fillRect(cg: cg2, rect: CGRect(x: margin, y: y2, width: contentW, height: 48), color: headerBgColor)
+            fillRect(cg: cg2, rect: CGRect(x: margin, y: y2, width: 3.5, height: 48), color: riskRadar.riskScore >= 65 ? terracottaAccent : goldAccent)
+            drawText(
+                "\(L10n.IntradayText.riskRadar(language)): \(riskRadar.riskScore) / 100",
+                in: CGRect(x: margin + 12, y: y2 + 7, width: 220, height: 16),
+                font: .monospacedDigitSystemFont(ofSize: 12.5, weight: .bold),
+                color: inkColor,
+                alignment: .left
+            )
+            drawText(
+                "\(L10n.IntradayText.outlierBucket(language)): \(riskRadar.peakShockSlot) (\(OptionAnalyticsEngine.safeFormatPct(riskRadar.peakShockDeltaPct))) · \(L10n.IntradayText.hotCoolCount(hot: riskRadar.hotBucketCount, cool: riskRadar.coolBucketCount, language))",
+                in: CGRect(x: margin + 12, y: y2 + 26, width: contentW - 24, height: 15),
+                font: .monospacedDigitSystemFont(ofSize: 9.5, weight: .regular),
+                color: secondaryInk,
+                alignment: .left
+            )
+            y2 += 60
+
+            // Top 14 Flow Tape Entries
+            drawText(
+                L10n.FlowText.tapeTitle(language),
+                in: CGRect(x: margin, y: y2, width: contentW, height: 16),
+                font: .systemFont(ofSize: 11, weight: .bold),
+                color: inkColor,
+                alignment: .left
+            )
+            y2 += 18
+            fillRect(cg: cg2, rect: CGRect(x: margin, y: y2, width: contentW, height: 20), color: inkColor)
+            drawText(L10n.FlowText.colTime(language), in: CGRect(x: margin + 8, y: y2 + 4, width: 52, height: 13), font: .systemFont(ofSize: 8.5, weight: .bold), color: paperColor, alignment: .left)
+            drawText(L10n.ReportText.colSymbol(language), in: CGRect(x: margin + 64, y: y2 + 4, width: 64, height: 13), font: .systemFont(ofSize: 8.5, weight: .bold), color: paperColor, alignment: .left)
+            drawText(L10n.FlowText.colStrategy(language), in: CGRect(x: margin + 132, y: y2 + 4, width: 175, height: 13), font: .systemFont(ofSize: 8.5, weight: .bold), color: paperColor, alignment: .left)
+            drawText(L10n.FlowText.colExpiry(language), in: CGRect(x: margin + 312, y: y2 + 4, width: 62, height: 13), font: .systemFont(ofSize: 8.5, weight: .bold), color: paperColor, alignment: .left)
+            drawText(L10n.FlowText.colPremium(language), in: CGRect(x: margin + 378, y: y2 + 4, width: 82, height: 13), font: .systemFont(ofSize: 8.5, weight: .bold), color: paperColor, alignment: .right)
+            drawText(L10n.FlowText.colType(language), in: CGRect(x: margin + 468, y: y2 + 4, width: contentW - 474, height: 13), font: .systemFont(ofSize: 8.5, weight: .bold), color: paperColor, alignment: .right)
+            y2 += 20
+
+            let topFlows = Array(snapshot.flowEntries.sorted { $0.premiumMillions > $1.premiumMillions }.prefix(14))
+            for entry in topFlows {
+                let stripe = entry.isBullish ? terracottaAccent : cobaltBarColor
+                fillRect(cg: cg2, rect: CGRect(x: margin, y: y2, width: 2.5, height: 18), color: stripe)
+                drawText(entry.time, in: CGRect(x: margin + 8, y: y2 + 3, width: 52, height: 13), font: .monospacedDigitSystemFont(ofSize: 8.5, weight: .regular), color: mutedInk, alignment: .left)
+                drawText(entry.symbol, in: CGRect(x: margin + 64, y: y2 + 3, width: 64, height: 13), font: .systemFont(ofSize: 9, weight: .bold), color: inkColor, alignment: .left)
+                drawText(entry.strategyText, in: CGRect(x: margin + 132, y: y2 + 3, width: 175, height: 13), font: .systemFont(ofSize: 8.5, weight: .regular), color: secondaryInk, alignment: .left)
+                drawText(isZH ? entry.expiryBucket.titleZH : entry.expiryBucket.titleEN, in: CGRect(x: margin + 312, y: y2 + 3, width: 62, height: 13), font: .monospacedDigitSystemFont(ofSize: 8.5, weight: .regular), color: secondaryInk, alignment: .left)
+                drawText(OptionAnalyticsEngine.safeFormatPremium(millions: entry.premiumMillions), in: CGRect(x: margin + 378, y: y2 + 3, width: 82, height: 13), font: .monospacedDigitSystemFont(ofSize: 9, weight: .bold), color: goldAccent, alignment: .right)
+                drawText(isZH ? entry.orderType.titleZH : entry.orderType.titleEN, in: CGRect(x: margin + 468, y: y2 + 3, width: contentW - 474, height: 13), font: .systemFont(ofSize: 8.5, weight: .semibold), color: stripe, alignment: .right)
+                y2 += 18
+                drawHorizontalRule(cg: cg2, x: margin, y: y2, width: contentW, thickness: 0.5)
+            }
+            y2 += 16
+
+            // Compact Intraday Top 12 Heatmap
+            drawText(
+                L10n.ReportText.intradayHeatmapTop15(language),
+                in: CGRect(x: margin, y: y2, width: contentW, height: 16),
+                font: .systemFont(ofSize: 11, weight: .bold),
+                color: inkColor,
+                alignment: .left
+            )
+            y2 += 18
+            drawIntradayHeatmapTable(
+                cg: cg2,
+                rows: Array(snapshot.intradayHeatmapTop15.prefix(12)),
+                x: margin,
+                y: y2,
+                width: contentW,
+                rowHeight: 17.5,
+                language: language
+            )
+
+            drawPDFPageFooter(cg: cg2, pageRect: pageRect, margin: margin, language: language, watermark: watermark)
+
+            // =====================================================================
+            // PAGE 3: Cross-Day Trends & 4-Quadrant Symbol Rotation
+            // =====================================================================
+            ctx.beginPage()
+            let cg3 = ctx.cgContext
+            paperColor.setFill()
+            cg3.fill(pageRect)
+
+            drawPDFPageHeader(
+                cg: cg3,
+                pageNumber: 3,
+                subtitle: L10n.t("第 3 页 · 跨日趋势与四象限轮动分布", "Page 3 · Cross-Day Trends & 4-Quadrant Rotation", language),
+                dateISO: snapshot.dateISO,
+                watermark: watermark,
+                margin: margin,
+                width: contentW
+            )
+
+            var y3: CGFloat = 94
+            // 5-Day Stage Summary Strip
+            fillRect(cg: cg3, rect: CGRect(x: margin, y: y3, width: contentW, height: 48), color: headerBgColor)
+            fillRect(cg: cg3, rect: CGRect(x: margin, y: y3, width: 3.5, height: 48), color: goldAccent)
+            drawText(
+                "\(L10n.CrossDayText.fiveDayStage(language)): \(isZH ? fiveDay.verdictZH : fiveDay.verdictEN)",
+                in: CGRect(x: margin + 12, y: y3 + 7, width: contentW - 24, height: 16),
+                font: .systemFont(ofSize: 11.5, weight: .bold),
+                color: inkColor,
+                alignment: .left
+            )
+            drawText(
+                "5D Vol \(OptionAnalyticsEngine.safeFormatPct(fiveDay.volChangePct)) · 5D Prem \(OptionAnalyticsEngine.safeFormatPct(fiveDay.premChangePct)) · Avg CP \(OptionAnalyticsEngine.safeFormatCP(fiveDay.currentAvgCP)) · Up Steps \(fiveDay.upSteps)/\(fiveDay.totalSteps)",
+                in: CGRect(x: margin + 12, y: y3 + 26, width: contentW - 24, height: 15),
+                font: .monospacedDigitSystemFont(ofSize: 9.5, weight: .regular),
+                color: secondaryInk,
+                alignment: .left
+            )
+            y3 += 58
+
+            // 60-Session Cross-Day Volume Vector Curve
+            drawText(
+                L10n.t("近 60 个交易日总成交量走势", "Trailing 60-Session Option Volume Trajectory", language),
+                in: CGRect(x: margin, y: y3, width: contentW, height: 16),
+                font: .systemFont(ofSize: 11, weight: .bold),
+                color: inkColor,
+                alignment: .left
+            )
+            y3 += 18
+            drawCrossDayVectorChart(
+                cg: cg3,
+                history: Array(snapshot.crossDayHistory.suffix(60)),
+                rect: CGRect(x: margin, y: y3, width: contentW, height: 132)
+            )
+            y3 += 146
+
+            // 4-Quadrant Rotation Vector Scatter Plot
+            drawText(
+                "\(L10n.RotationText.rotationQuadrant(language)) · \(L10n.RotationText.breadth(language)) \(OptionAnalyticsEngine.safeFormatPct(rotation.breadthPct, decimals: 1, showPlus: false)) (\(rotation.warmCount)/\(rotation.coolCount)) · \(L10n.RotationText.capitalConfirmation(language)) \(OptionAnalyticsEngine.safeFormatPct(rotation.capitalConfirmationRatePct, decimals: 1, showPlus: false))",
+                in: CGRect(x: margin, y: y3, width: contentW, height: 16),
+                font: .systemFont(ofSize: 10.5, weight: .bold),
+                color: inkColor,
+                alignment: .left
+            )
+            y3 += 18
+            drawPDFRotationScatter(
+                cg: cg3,
+                rows: snapshot.allRankedRows,
+                rect: CGRect(x: margin, y: y3, width: contentW, height: 196),
+                language: language
+            )
+            y3 += 210
+
+            // Warming & Cooling Leaders Two-Column Table
+            let halfW = (contentW - 14) * 0.5
+            drawText(L10n.RotationText.warmingList(language), in: CGRect(x: margin, y: y3, width: halfW, height: 16), font: .systemFont(ofSize: 10.5, weight: .bold), color: terracottaAccent, alignment: .left)
+            drawText(L10n.RotationText.coolingList(language), in: CGRect(x: margin + halfW + 14, y: y3, width: halfW, height: 16), font: .systemFont(ofSize: 10.5, weight: .bold), color: cobaltBarColor, alignment: .left)
+            y3 += 18
+
+            let warmList = Array(rotation.warmingRanked.prefix(6))
+            let coolList = Array(rotation.coolingRanked.prefix(6))
+            for idx in 0..<max(warmList.count, coolList.count) {
+                let rowY = y3 + CGFloat(idx) * 18.5
+                if idx < warmList.count {
+                    let wRow = warmList[idx]
+                    drawText(wRow.symbol, in: CGRect(x: margin, y: rowY, width: 64, height: 15), font: .systemFont(ofSize: 9.5, weight: .bold), color: inkColor, alignment: .left)
+                    drawText(OptionAnalyticsEngine.safeFormatPremium(millions: wRow.premiumMillions), in: CGRect(x: margin + 68, y: rowY, width: 90, height: 15), font: .monospacedDigitSystemFont(ofSize: 9, weight: .regular), color: secondaryInk, alignment: .left)
+                    drawText(OptionAnalyticsEngine.safeFormatPct(wRow.volDelta20DPct), in: CGRect(x: margin + halfW - 76, y: rowY, width: 76, height: 15), font: .monospacedDigitSystemFont(ofSize: 9.5, weight: .bold), color: terracottaAccent, alignment: .right)
+                }
+                if idx < coolList.count {
+                    let cRow = coolList[idx]
+                    let cx = margin + halfW + 14
+                    drawText(cRow.symbol, in: CGRect(x: cx, y: rowY, width: 64, height: 15), font: .systemFont(ofSize: 9.5, weight: .bold), color: inkColor, alignment: .left)
+                    drawText(OptionAnalyticsEngine.safeFormatPremium(millions: cRow.premiumMillions), in: CGRect(x: cx + 68, y: rowY, width: 90, height: 15), font: .monospacedDigitSystemFont(ofSize: 9, weight: .regular), color: secondaryInk, alignment: .left)
+                    drawText(OptionAnalyticsEngine.safeFormatPct(cRow.volDelta20DPct), in: CGRect(x: cx + halfW - 76, y: rowY, width: 76, height: 15), font: .monospacedDigitSystemFont(ofSize: 9.5, weight: .bold), color: cobaltBarColor, alignment: .right)
+                }
+                drawHorizontalRule(cg: cg3, x: margin, y: rowY + 16.5, width: contentW, thickness: 0.45)
+            }
+
+            drawPDFPageFooter(cg: cg3, pageRect: pageRect, margin: margin, language: language, watermark: watermark)
+        }
+    }
+
+    // MARK: Private CoreGraphics Vector Drawing Helpers
+
+    private static func drawPDFPageHeader(
+        cg: CGContext,
+        pageNumber: Int,
+        subtitle: String,
+        dateISO: String,
+        watermark: Bool,
+        margin: CGFloat,
+        width: CGFloat
+    ) {
+        drawText(
+            watermark ? "KZG OPTION HOUSE · \(dateISO)" : "OPTIONBRIEF · \(dateISO)",
+            in: CGRect(x: margin, y: 28, width: width - 64, height: 22),
+            font: .systemFont(ofSize: 16, weight: .bold),
+            color: inkColor,
+            alignment: .left
+        )
+        drawText(
+            subtitle,
+            in: CGRect(x: margin, y: 52, width: width - 64, height: 15),
+            font: .systemFont(ofSize: 9.5, weight: .medium),
+            color: mutedInk,
+            alignment: .left
+        )
+        if watermark {
+            let box = CGRect(x: margin + width - 46, y: 28, width: 46, height: 32)
+            let p = UIBezierPath(roundedRect: box, cornerRadius: 4)
+            ruleColor.setStroke()
+            p.lineWidth = 1.0
+            p.stroke()
+            drawText("KZG", in: box.offsetBy(dx: 0, dy: 7), font: .systemFont(ofSize: 12, weight: .bold), color: inkColor, alignment: .center)
+        } else {
+            drawText("P\(pageNumber)/3", in: CGRect(x: margin + width - 46, y: 34, width: 46, height: 16), font: .monospacedDigitSystemFont(ofSize: 10, weight: .semibold), color: mutedInk, alignment: .right)
+        }
+        drawHorizontalRule(cg: cg, x: margin, y: 76, width: width, thickness: 1.0)
+    }
+
+    private static func drawPDFPageFooter(
+        cg: CGContext,
+        pageRect: CGRect,
+        margin: CGFloat,
+        language: AppLanguage,
+        watermark: Bool
+    ) {
+        let fy = pageRect.height - 42
+        let width = pageRect.width - margin * 2
+        drawHorizontalRule(cg: cg, x: margin, y: fy, width: width, thickness: 0.7)
+        drawText(
+            L10n.BrandText.disclaimer(language),
+            in: CGRect(x: margin, y: fy + 6, width: width * 0.72, height: 24),
+            font: .systemFont(ofSize: 7.5, weight: .regular),
+            color: mutedInk,
+            alignment: .left
+        )
+        if watermark {
+            drawText(
+                L10n.BrandText.curatedBy(language),
+                in: CGRect(x: margin + width * 0.72, y: fy + 8, width: width * 0.28, height: 16),
+                font: .systemFont(ofSize: 8, weight: .semibold),
+                color: secondaryInk,
+                alignment: .right
+            )
+        }
+    }
+
+    private static func drawSectionHeader(title: String, watermark: String, x: CGFloat, y: CGFloat, width: CGFloat) {
+        drawText(
+            title,
+            in: CGRect(x: x, y: y, width: width * 0.65, height: 22),
+            font: .systemFont(ofSize: 16, weight: .bold),
+            color: inkColor,
+            alignment: .left
+        )
+        if watermark.isEmpty == false {
+            drawText(
+                watermark,
+                in: CGRect(x: x + width * 0.60, y: y + 4, width: width * 0.40, height: 16),
+                font: .systemFont(ofSize: 11, weight: .regular),
+                color: mutedInk,
+                alignment: .right
+            )
+        }
+    }
+
+    private static func drawIntradayBarChart(
+        cg: CGContext,
+        buckets: [IntradayBucketMetric],
+        rect: CGRect,
+        language: AppLanguage
+    ) {
+        guard buckets.isEmpty == false else { return }
+        let maxVol = max(1.0, buckets.map { max(0.0, OptionAnalyticsEngine.finite($0.volumeTenK)) }.max() ?? 1.0)
+        let topPad: CGFloat = 18
+        let bottomPad: CGFloat = 24
+        let barAreaH = max(20, rect.height - topPad - bottomPad)
+        let slotW = rect.width / CGFloat(buckets.count)
+        let barW = max(8, slotW * 0.68)
+
+        for (idx, bucket) in buckets.enumerated() {
+            let vol = max(0.0, OptionAnalyticsEngine.finite(bucket.volumeTenK))
+            let barH = max(3, CGFloat(vol / maxVol) * barAreaH)
+            let bx = rect.minX + CGFloat(idx) * slotW + (slotW - barW) * 0.5
+            let by = rect.minY + topPad + (barAreaH - barH)
+            fillRect(cg: cg, rect: CGRect(x: bx, y: by, width: barW, height: barH), color: cobaltBarColor)
+
+            let valFontSize: CGFloat = rect.width > 800 ? 10.5 : 7.0
+            let lblFontSize: CGFloat = rect.width > 800 ? 10.5 : 7.0
+            drawText(
+                formatComma1(vol),
+                in: CGRect(x: rect.minX + CGFloat(idx) * slotW, y: max(rect.minY, by - 15), width: slotW, height: 14),
+                font: .monospacedDigitSystemFont(ofSize: valFontSize, weight: .semibold),
+                color: cobaltBarColor,
+                alignment: .center
+            )
+            drawText(
+                bucket.slot,
+                in: CGRect(x: rect.minX + CGFloat(idx) * slotW, y: rect.minY + topPad + barAreaH + 5, width: slotW, height: 14),
+                font: .monospacedDigitSystemFont(ofSize: lblFontSize, weight: .regular),
+                color: secondaryInk,
+                alignment: .center
+            )
+        }
+        drawHorizontalRule(cg: cg, x: rect.minX, y: rect.minY + topPad + barAreaH, width: rect.width, thickness: 0.7)
+        if rect.width > 800 {
+            let legendX = rect.maxX - 110
+            let legendY = rect.maxY - 12
+            fillRect(cg: cg, rect: CGRect(x: legendX, y: legendY + 2, width: 9, height: 9), color: cobaltBarColor)
+            drawText(
+                L10n.ReportText.colVolumeUnit(language),
+                in: CGRect(x: legendX + 13, y: legendY, width: 100, height: 14),
+                font: .systemFont(ofSize: 10.5, weight: .medium),
+                color: secondaryInk,
+                alignment: .left
+            )
+        }
+    }
+
+    private static func drawIntradayHeatmapTable(
+        cg: CGContext,
+        rows: [DailyOptionTickerRow],
+        x: CGFloat,
+        y: CGFloat,
+        width: CGFloat,
+        rowHeight: CGFloat,
+        language: AppLanguage
+    ) {
+        let slots = IntradayBucketMetric.allSlots
+        let symW: CGFloat = width > 800 ? 86 : 48
+        let cellW = (width - symW) / CGFloat(max(1, slots.count))
+        let headerH: CGFloat = width > 800 ? 24 : 18
+        let fontSize: CGFloat = width > 800 ? 11.0 : 7.0
+
+        fillRect(cg: cg, rect: CGRect(x: x, y: y, width: width, height: headerH), color: headerBgColor)
+        drawText(L10n.ReportText.colSymbol(language), in: CGRect(x: x + 4, y: y + 4, width: symW - 6, height: headerH - 6), font: .systemFont(ofSize: fontSize, weight: .bold), color: inkColor, alignment: .left)
+        for (sIdx, slot) in slots.enumerated() {
+            drawText(slot, in: CGRect(x: x + symW + CGFloat(sIdx) * cellW, y: y + 4, width: cellW, height: headerH - 6), font: .monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold), color: inkColor, alignment: .center)
+        }
+
+        let maxCell = max(
+            1.0,
+            rows.flatMap(\.intraday13Slots).filter { $0.isFinite }.max() ?? 1.0
+        )
+
+        var curY = y + headerH
+        for row in rows {
+            drawText(row.symbol, in: CGRect(x: x + 4, y: curY + (rowHeight - fontSize - 3) * 0.5, width: symW - 6, height: rowHeight), font: .systemFont(ofSize: fontSize, weight: .bold), color: inkColor, alignment: .left)
+            for sIdx in 0..<slots.count {
+                let val = sIdx < row.intraday13Slots.count ? max(0.0, OptionAnalyticsEngine.finite(row.intraday13Slots[sIdx])) : 0.0
+                let normalized = pow(min(max(val / maxCell, 0.0), 1.0), 0.52)
+                let (cellFill, cellInk) = rampColorAndInk(ratio: normalized)
+                let cellRect = CGRect(x: x + symW + CGFloat(sIdx) * cellW + 0.5, y: curY + 0.5, width: cellW - 1.0, height: rowHeight - 1.0)
+                fillRect(cg: cg, rect: cellRect, color: cellFill)
+                drawText(
+                    String(format: "%.1f", val),
+                    in: CGRect(x: cellRect.minX, y: curY + (rowHeight - fontSize - 3) * 0.5, width: cellRect.width, height: rowHeight),
+                    font: .monospacedDigitSystemFont(ofSize: fontSize, weight: normalized >= 0.65 ? .semibold : .regular),
+                    color: cellInk,
+                    alignment: .center
+                )
+            }
+            curY += rowHeight
+        }
+    }
+
+    private static func drawRankedTable(
+        cg: CGContext,
+        rows: [DailyOptionTickerRow],
+        x: CGFloat,
+        startY: CGFloat,
+        width: CGFloat,
+        rowHeight: CGFloat,
+        language: AppLanguage
+    ) -> CGFloat {
+        var y = startY
+        let colX: [CGFloat] = [x, x + 76, x + 236, x + 360, x + 492, x + 624, x + 724]
+        let colW: [CGFloat] = [70, 154, 118, 132, 132, 92, width - 724]
+
+        fillRect(cg: cg, rect: CGRect(x: x, y: y, width: width, height: 28), color: headerBgColor)
+        let hdrFont = UIFont.systemFont(ofSize: 12, weight: .semibold)
+        drawText(L10n.ReportText.colRank(language), in: CGRect(x: colX[0] + 8, y: y + 6, width: colW[0] - 8, height: 18), font: hdrFont, color: inkColor, alignment: .left)
+        drawText(L10n.ReportText.colSymbol(language), in: CGRect(x: colX[1] + 4, y: y + 6, width: colW[1] - 8, height: 18), font: hdrFont, color: inkColor, alignment: .left)
+        drawText(L10n.ReportText.colVolume(language), in: CGRect(x: colX[2], y: y + 6, width: colW[2] - 10, height: 18), font: hdrFont, color: inkColor, alignment: .right)
+        drawText(L10n.ReportText.colCPRatio(language), in: CGRect(x: colX[3], y: y + 6, width: colW[3] - 12, height: 18), font: hdrFont, color: inkColor, alignment: .right)
+        drawText(L10n.ReportText.colLeap(language), in: CGRect(x: colX[4], y: y + 6, width: colW[4] - 12, height: 18), font: hdrFont, color: inkColor, alignment: .right)
+        drawText(L10n.ReportText.colAvgLot(language), in: CGRect(x: colX[5], y: y + 6, width: colW[5] - 10, height: 18), font: hdrFont, color: inkColor, alignment: .right)
+        drawText(L10n.ReportText.colTopContract(language), in: CGRect(x: colX[6], y: y + 6, width: colW[6] - 10, height: 18), font: hdrFont, color: inkColor, alignment: .right)
+        y += 28.0
+
+        for row in rows {
+            let (cpFill, cpInk) = rampColorAndInk(forCP: row.cpRatio)
+            let (leapFill, leapInk) = rampColorAndInk(forCP: row.leapCPRatio)
+            fillRect(cg: cg, rect: CGRect(x: colX[3], y: y, width: colW[3], height: rowHeight), color: cpFill)
+            fillRect(cg: cg, rect: CGRect(x: colX[4], y: y, width: colW[4], height: rowHeight), color: leapFill)
+
+            let ty = y + 5.0
+            drawText("\(row.rank)", in: CGRect(x: colX[0] + 8, y: ty, width: colW[0] - 8, height: 18), font: .monospacedDigitSystemFont(ofSize: 12, weight: .regular), color: secondaryInk, alignment: .left)
+            drawText(row.symbol, in: CGRect(x: colX[1] + 4, y: ty, width: colW[1] - 8, height: 18), font: .systemFont(ofSize: 12.5, weight: .bold), color: inkColor, alignment: .left)
+            drawText(formatComma1(row.volumeTenK), in: CGRect(x: colX[2], y: ty, width: colW[2] - 10, height: 18), font: .monospacedDigitSystemFont(ofSize: 12, weight: .medium), color: inkColor, alignment: .right)
+            drawText(OptionAnalyticsEngine.safeFormatCP(row.cpRatio), in: CGRect(x: colX[3], y: ty, width: colW[3] - 12, height: 18), font: .monospacedDigitSystemFont(ofSize: 12, weight: .semibold), color: cpInk, alignment: .right)
+            drawText(OptionAnalyticsEngine.safeFormatCP(row.leapCPRatio), in: CGRect(x: colX[4], y: ty, width: colW[4] - 12, height: 18), font: .monospacedDigitSystemFont(ofSize: 12, weight: .semibold), color: leapInk, alignment: .right)
+            drawText("\(row.avgLotSize)", in: CGRect(x: colX[5], y: ty, width: colW[5] - 10, height: 18), font: .monospacedDigitSystemFont(ofSize: 12, weight: .regular), color: inkColor, alignment: .right)
+            drawText("\(row.topContract)  \(row.topContractDTE)", in: CGRect(x: colX[6], y: ty, width: colW[6] - 10, height: 18), font: .monospacedSystemFont(ofSize: 11.5, weight: .medium), color: secondaryInk, alignment: .right)
+
+            y += rowHeight
+            drawHorizontalRule(cg: cg, x: x, y: y, width: width, thickness: 0.6)
+        }
+        return y
+    }
+
+    private static func drawCompactPDFTable(
+        cg: CGContext,
+        rows: [DailyOptionTickerRow],
+        x: CGFloat,
+        startY: CGFloat,
+        width: CGFloat,
+        rowHeight: CGFloat,
+        language: AppLanguage
+    ) -> CGFloat {
+        var y = startY
+        let colX: [CGFloat] = [x, x + 64, x + 136, x + 216, x + 286, x + 356, x + 412]
+        let colW: [CGFloat] = [60, 68, 76, 68, 68, 52, width - 412]
+
+        fillRect(cg: cg, rect: CGRect(x: x, y: y, width: width, height: 20), color: headerBgColor)
+        let hFont = UIFont.systemFont(ofSize: 8.5, weight: .bold)
+        drawText(L10n.ReportText.colSymbol(language), in: CGRect(x: colX[0] + 4, y: y + 4, width: colW[0], height: 13), font: hFont, color: inkColor, alignment: .left)
+        drawText(L10n.ReportText.colVolume(language), in: CGRect(x: colX[1], y: y + 4, width: colW[1] - 4, height: 13), font: hFont, color: inkColor, alignment: .right)
+        drawText(L10n.OverviewText.premiumMetric(language), in: CGRect(x: colX[2], y: y + 4, width: colW[2] - 4, height: 13), font: hFont, color: inkColor, alignment: .right)
+        drawText("CP", in: CGRect(x: colX[3], y: y + 4, width: colW[3] - 6, height: 13), font: hFont, color: inkColor, alignment: .right)
+        drawText("LEAP*", in: CGRect(x: colX[4], y: y + 4, width: colW[4] - 6, height: 13), font: hFont, color: inkColor, alignment: .right)
+        drawText("20D Δ", in: CGRect(x: colX[5], y: y + 4, width: colW[5] - 4, height: 13), font: hFont, color: inkColor, alignment: .right)
+        drawText(L10n.ReportText.colTopContract(language), in: CGRect(x: colX[6], y: y + 4, width: colW[6] - 4, height: 13), font: hFont, color: inkColor, alignment: .right)
+        y += 20
+
+        for row in rows {
+            let (cpFill, cpInk) = rampColorAndInk(forCP: row.cpRatio)
+            let (leapFill, leapInk) = rampColorAndInk(forCP: row.leapCPRatio)
+            fillRect(cg: cg, rect: CGRect(x: colX[3], y: y, width: colW[3], height: rowHeight), color: cpFill)
+            fillRect(cg: cg, rect: CGRect(x: colX[4], y: y, width: colW[4], height: rowHeight), color: leapFill)
+
+            let ty = y + 3.5
+            drawText(row.symbol, in: CGRect(x: colX[0] + 4, y: ty, width: colW[0], height: 14), font: .systemFont(ofSize: 9, weight: .bold), color: inkColor, alignment: .left)
+            drawText(formatComma1(row.volumeTenK), in: CGRect(x: colX[1], y: ty, width: colW[1] - 4, height: 14), font: .monospacedDigitSystemFont(ofSize: 8.5, weight: .medium), color: inkColor, alignment: .right)
+            drawText(OptionAnalyticsEngine.safeFormatPremium(millions: row.premiumMillions), in: CGRect(x: colX[2], y: ty, width: colW[2] - 4, height: 14), font: .monospacedDigitSystemFont(ofSize: 8.5, weight: .medium), color: secondaryInk, alignment: .right)
+            drawText(OptionAnalyticsEngine.safeFormatCP(row.cpRatio), in: CGRect(x: colX[3], y: ty, width: colW[3] - 6, height: 14), font: .monospacedDigitSystemFont(ofSize: 8.5, weight: .semibold), color: cpInk, alignment: .right)
+            drawText(OptionAnalyticsEngine.safeFormatCP(row.leapCPRatio), in: CGRect(x: colX[4], y: ty, width: colW[4] - 6, height: 14), font: .monospacedDigitSystemFont(ofSize: 8.5, weight: .semibold), color: leapInk, alignment: .right)
+            drawText(OptionAnalyticsEngine.safeFormatPct(row.volDelta20DPct), in: CGRect(x: colX[5], y: ty, width: colW[5] - 4, height: 14), font: .monospacedDigitSystemFont(ofSize: 8.5, weight: .semibold), color: row.volDelta20DPct >= 0 ? terracottaAccent : cobaltBarColor, alignment: .right)
+            drawText("\(row.topContract) \(row.topContractDTE)", in: CGRect(x: colX[6], y: ty, width: colW[6] - 4, height: 14), font: .monospacedSystemFont(ofSize: 8, weight: .regular), color: secondaryInk, alignment: .right)
+            y += rowHeight
+            drawHorizontalRule(cg: cg, x: x, y: y, width: width, thickness: 0.45)
+        }
+        return y
+    }
+
+    private static func drawCrossDayVectorChart(
+        cg: CGContext,
+        history: [CrossDaySessionPoint],
+        rect: CGRect
+    ) {
+        fillRect(cg: cg, rect: rect, color: headerBgColor)
+        ruleColor.setStroke()
+        cg.setLineWidth(0.8)
+        cg.stroke(rect)
+
+        guard history.count >= 2 else { return }
+        let vols = history.map { max(0.0, OptionAnalyticsEngine.finite($0.totalVolumeTenK)) }
+        let lo = (vols.min() ?? 0) * 0.92
+        let hi = (vols.max() ?? 1) * 1.05
+        let span = max(1.0, hi - lo)
+        let pad: CGFloat = 14
+        let plotW = max(10, rect.width - pad * 2)
+        let plotH = max(10, rect.height - pad * 2 - 14)
+
+        let linePath = UIBezierPath()
+        let fillPath = UIBezierPath()
+        for (idx, v) in vols.enumerated() {
+            let px = rect.minX + pad + (CGFloat(idx) / CGFloat(vols.count - 1)) * plotW
+            let py = rect.minY + pad + (1.0 - CGFloat((v - lo) / span)) * plotH
+            let pt = CGPoint(x: px, y: py)
+            if idx == 0 {
+                linePath.move(to: pt)
+                fillPath.move(to: CGPoint(x: px, y: rect.minY + pad + plotH))
+                fillPath.addLine(to: pt)
+            } else {
+                linePath.addLine(to: pt)
+                fillPath.addLine(to: pt)
+            }
+        }
+        fillPath.addLine(to: CGPoint(x: rect.minX + pad + plotW, y: rect.minY + pad + plotH))
+        fillPath.close()
+        cobaltBarColor.withAlphaComponent(0.14).setFill()
+        fillPath.fill()
+
+        cobaltBarColor.setStroke()
+        linePath.lineWidth = 1.6
+        linePath.stroke()
+
+        if let first = history.first, let last = history.last {
+            drawText(first.dateISO, in: CGRect(x: rect.minX + pad, y: rect.maxY - 16, width: 100, height: 12), font: .monospacedDigitSystemFont(ofSize: 8, weight: .regular), color: mutedInk, alignment: .left)
+            drawText(last.dateISO, in: CGRect(x: rect.maxX - pad - 100, y: rect.maxY - 16, width: 100, height: 12), font: .monospacedDigitSystemFont(ofSize: 8, weight: .semibold), color: inkColor, alignment: .right)
+        }
+    }
+
+    private static func drawPDFRotationScatter(
+        cg: CGContext,
+        rows: [DailyOptionTickerRow],
+        rect: CGRect,
+        language: AppLanguage
+    ) {
+        fillRect(cg: cg, rect: rect, color: paperColor)
+        ruleColor.setStroke()
+        cg.setLineWidth(0.9)
+        cg.stroke(rect)
+
+        guard rows.isEmpty == false else { return }
+        func symlog(_ v: Double, _ k: Double) -> Double {
+            let s = OptionAnalyticsEngine.finite(v)
+            return (s >= 0 ? 1.0 : -1.0) * log1p(abs(s) / k)
+        }
+
+        let xs = rows.map { symlog($0.volDelta20DPct, 32.0) }
+        let ys = rows.map { symlog($0.premDelta20DPct, 42.0) }
+        let xMin = min(-0.6, (xs.min() ?? -1.0) - 0.15)
+        let xMax = max(1.1, (xs.max() ?? 1.5) + 0.20)
+        let yMin = min(-0.6, (ys.min() ?? -1.0) - 0.15)
+        let yMax = max(1.1, (ys.max() ?? 1.5) + 0.20)
+        let pad: CGFloat = 16
+        let pw = max(10, rect.width - pad * 2)
+        let ph = max(10, rect.height - pad * 2)
+
+        func mx(_ sx: Double) -> CGFloat { rect.minX + pad + CGFloat((sx - xMin) / max(0.5, xMax - xMin)) * pw }
+        func my(_ sy: Double) -> CGFloat { rect.minY + pad + CGFloat(1.0 - (sy - yMin) / max(0.5, yMax - yMin)) * ph }
+
+        let zx = mx(0.0)
+        let zy = my(0.0)
+        ruleColor.setStroke()
+        cg.setLineWidth(0.9)
+        cg.move(to: CGPoint(x: zx, y: rect.minY))
+        cg.addLine(to: CGPoint(x: zx, y: rect.maxY))
+        cg.move(to: CGPoint(x: rect.minX, y: zy))
+        cg.addLine(to: CGPoint(x: rect.maxX, y: zy))
+        cg.strokePath()
+
+        let isZH = language == .zhHans
+        drawText(isZH ? "量价双升温" : "Volume + Premium", in: CGRect(x: rect.maxX - 110, y: rect.minY + 4, width: 102, height: 12), font: .systemFont(ofSize: 8, weight: .semibold), color: terracottaAccent, alignment: .right)
+        drawText(isZH ? "同步降温" : "Both Cooling", in: CGRect(x: rect.minX + 8, y: rect.maxY - 15, width: 100, height: 12), font: .systemFont(ofSize: 8, weight: .semibold), color: cobaltBarColor, alignment: .left)
+
+        let maxLog = max(1.0, rows.map { log1p(max(0.0, OptionAnalyticsEngine.finite($0.premiumMillions))) }.max() ?? 1.0)
+        let topLabels = Set(
+            rows.sorted { abs($0.volDelta20DPct) + abs($0.premDelta20DPct) * 0.2 > abs($1.volDelta20DPct) + abs($1.premDelta20DPct) * 0.2 }
+                .prefix(12)
+                .map(\.symbol)
+        )
+
+        for (idx, row) in rows.enumerated() {
+            let cx = mx(xs[idx])
+            let cy = my(ys[idx])
+            let r = CGFloat(3.5 + (log1p(max(0.0, OptionAnalyticsEngine.finite(row.premiumMillions))) / maxLog) * 7.0)
+            let dotColor: UIColor
+            switch row.quadrant {
+            case .bothWarming: dotColor = terracottaAccent
+            case .premiumFirst: dotColor = goldAccent
+            case .volumeFirst: dotColor = emeraldAccent
+            case .bothCooling: dotColor = cobaltBarColor
+            }
+            dotColor.withAlphaComponent(0.75).setFill()
+            cg.fillEllipse(in: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
+
+            if topLabels.contains(row.symbol) {
+                drawText(
+                    row.symbol,
+                    in: CGRect(x: cx - 22, y: max(rect.minY + 2, cy - r - 11), width: 44, height: 11),
+                    font: .monospacedSystemFont(ofSize: 7.5, weight: .bold),
+                    color: inkColor,
+                    alignment: .center
+                )
+            }
+        }
+    }
+
+    private static func rampColorAndInk(ratio: Double) -> (UIColor, UIColor) {
+        let clamped = HeatColorScale.clampUnit(ratio)
+        let idx = min(sheetRampUIColors.count - 1, Int((clamped * Double(sheetRampUIColors.count - 1)).rounded()))
+        let bg = sheetRampUIColors[idx]
+        let fg: UIColor = clamped >= 0.72 ? .white : inkColor
+        return (bg, fg)
+    }
+
+    private static func rampColorAndInk(forCP cpRatio: Double) -> (UIColor, UIColor) {
+        guard cpRatio.isFinite, cpRatio > 0 else { return (headerBgColor, inkColor) }
+        let normalized = HeatColorScale.clampUnit(log1p(cpRatio) / log1p(10.0))
+        return rampColorAndInk(ratio: normalized)
+    }
+
+    private static func fillRect(cg: CGContext, rect: CGRect, color: UIColor) {
+        color.setFill()
+        cg.fill(rect)
+    }
+
+    private static func drawHorizontalRule(cg: CGContext, x: CGFloat, y: CGFloat, width: CGFloat, thickness: CGFloat) {
+        ruleColor.setStroke()
+        cg.setLineWidth(thickness)
+        cg.move(to: CGPoint(x: x, y: y))
+        cg.addLine(to: CGPoint(x: x + width, y: y))
+        cg.strokePath()
+    }
+
+    private static func drawText(
+        _ text: String,
+        in rect: CGRect,
+        font: UIFont,
+        color: UIColor,
+        alignment: NSTextAlignment
+    ) {
+        let style = NSMutableParagraphStyle()
+        style.alignment = alignment
+        style.lineBreakMode = .byTruncatingTail
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: color,
+            .paragraphStyle: style
+        ]
+        NSString(string: text).draw(in: rect, withAttributes: attrs)
+    }
+
+    private static func formatComma1(_ value: Double) -> String {
+        let safe = OptionAnalyticsEngine.finite(value)
+        let raw = String(format: "%.1f", safe)
+        let parts = raw.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+        let intPart = String(parts.first ?? "0")
+        let fracPart = parts.count > 1 ? String(parts[1]) : "0"
+        let neg = intPart.hasPrefix("-")
+        let digits = neg ? String(intPart.dropFirst()) : intPart
+        var grouped = ""
+        for (i, ch) in digits.reversed().enumerated() {
+            if i > 0 && i % 3 == 0 { grouped.append(",") }
+            grouped.append(ch)
+        }
+        return "\(neg ? "-" : "")\(String(grouped.reversed())).\(fracPart)"
+    }
+}

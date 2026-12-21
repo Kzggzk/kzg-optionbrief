@@ -1,0 +1,547 @@
+name: OptionBrief iOS CI, TestFlight & Optional App Store Release
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      release_testflight:
+        description: "Archive, sign, validate, and upload OptionBrief .ipa to TestFlight"
+        required: false
+        default: false
+        type: boolean
+      submit_appstore:
+        description: "Explicitly submit uploaded build to App Store Review via asc (defaults to false; never auto-submits)"
+        required: false
+        default: false
+        type: boolean
+
+env:
+  SCHEME: OptionBrief
+  TEAM_ID: M28HS2882B
+  APP_BUNDLE_ID: com.kzg.optionbrief
+  WIDGET_BUNDLE_ID: com.kzg.optionbrief.widget
+
+jobs:
+  build-and-test:
+    name: Build, Unit Tests & iPhone/iPad UI Screenshot Suite (macos-15)
+    runs-on: macos-15
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Run Static Project Verifier
+        run: python3 scripts/verify_project.py
+
+      - name: Select Latest Compatible Xcode
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          python3 - <<'PYX' > "$RUNNER_TEMP/xcode_dev_dir.txt"
+          import glob, json, os, subprocess
+          runtimes = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "runtimes", "-j"])).get("runtimes", [])
+          avail_ios = {r.get("version", "") for r in runtimes if r.get("isAvailable") and r.get("platform") == "iOS"}
+          cands = sorted(glob.glob("/Applications/Xcode*.app"), reverse=True)
+          for app in cands:
+              dev = os.path.join(app, "Contents/Developer")
+              try:
+                  sdk = subprocess.check_output(
+                      ["xcrun", "--sdk", "iphonesimulator", "--show-sdk-version"],
+                      env={**os.environ, "DEVELOPER_DIR": dev},
+                      text=True,
+                  ).strip()
+              except Exception:
+                  continue
+              if any(v.startswith(sdk) or sdk.startswith(v) for v in avail_ios):
+                  print(dev)
+                  raise SystemExit(0)
+          print(os.path.join(cands[0], "Contents/Developer") if cands else "/Applications/Xcode.app/Contents/Developer")
+          PYX
+          BEST="$(cat "$RUNNER_TEMP/xcode_dev_dir.txt")"
+          sudo xcode-select -s "$BEST"
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          xcrun simctl list runtimes available | grep -i iOS || true
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Resolve iPhone 16 Pro Simulator Destination
+        id: iphone_sim
+        run: |
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/sim_devices_iphone.json"
+          python3 - <<'PYIPHONE' > "$RUNNER_TEMP/iphone_udid.txt"
+          import json, os, subprocess, sys
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "sim_devices_iphone.json"), encoding="utf-8") as f:
+              data = json.load(f)
+          sdk = subprocess.check_output(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-version"], text=True).strip().replace(".", "-")
+          preferred = ["iPhone 16 Pro", "iPhone 17 Pro", "iPhone 16 Pro Max", "iPhone 16", "iPhone 15 Pro"]
+          def runtime_rank(rt):
+              return (1 if sdk in rt else 0, rt)
+          sorted_runtimes = [
+              (rt, devs)
+              for rt, devs in sorted(data["devices"].items(), key=lambda kv: runtime_rank(kv[0]), reverse=True)
+              if "iOS" in rt
+          ]
+          for name in preferred:
+              for _, devices in sorted_runtimes:
+                  for d in devices:
+                      if d.get("isAvailable") and d.get("name") == name:
+                          print(d["udid"])
+                          sys.exit(0)
+          for _, devices in sorted_runtimes:
+              for d in devices:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      print(d["udid"])
+                      sys.exit(0)
+          sys.exit(1)
+          PYIPHONE
+          UDID="$(cat "$RUNNER_TEMP/iphone_udid.txt")"
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          echo "Selected iPhone Simulator UDID: $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+
+      - name: Run Unit Tests (OptionBriefTests on iPhone 16 Pro)
+        run: |
+          rm -rf build/UnitTestResults.xcresult
+          mkdir -p build
+          set -o pipefail
+          xcodebuild test \
+            -project OptionBrief.xcodeproj \
+            -scheme "${SCHEME}" \
+            -derivedDataPath build/DerivedData \
+            -destination "platform=iOS Simulator,id=${{ steps.iphone_sim.outputs.udid }}" \
+            -configuration Debug \
+            -only-testing:OptionBriefTests \
+            -resultBundlePath build/UnitTestResults.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO | tee build/xcodebuild_unit_test.log
+
+      - name: Run UI Tests (OptionBriefUITests on iPhone 16 Pro)
+        run: |
+          rm -rf build/UITestResults_iPhone.xcresult
+          mkdir -p build
+          set -o pipefail
+          xcodebuild test \
+            -project OptionBrief.xcodeproj \
+            -scheme "${SCHEME}" \
+            -derivedDataPath build/DerivedData \
+            -destination "platform=iOS Simulator,id=${{ steps.iphone_sim.outputs.udid }}" \
+            -configuration Debug \
+            -only-testing:OptionBriefUITests \
+            -resultBundlePath build/UITestResults_iPhone.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO | tee build/xcodebuild_iphone_ui_test.log
+
+      - name: Resolve iPad Pro 13-inch (M4) Simulator Destination
+        id: ipad_sim
+        run: |
+          xcrun simctl shutdown "${{ steps.iphone_sim.outputs.udid }}" || true
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/sim_devices_ipad.json"
+          python3 - <<'PYIPAD' > "$RUNNER_TEMP/ipad_udid.txt"
+          import json, os, subprocess, sys
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "sim_devices_ipad.json"), encoding="utf-8") as f:
+              data = json.load(f)
+          sdk = subprocess.check_output(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-version"], text=True).strip().replace(".", "-")
+          preferred = [
+              "iPad Pro 13-inch (M4)",
+              "iPad Pro 13-inch (M5)",
+              "iPad Pro (12.9-inch) (6th generation)",
+              "iPad Air 13-inch (M3)",
+              "iPad Air 13-inch (M2)",
+              "iPad Pro 11-inch (M4)",
+          ]
+          def runtime_rank(rt):
+              return (1 if sdk in rt else 0, rt)
+          sorted_runtimes = [
+              (rt, devs)
+              for rt, devs in sorted(data["devices"].items(), key=lambda kv: runtime_rank(kv[0]), reverse=True)
+              if "iOS" in rt
+          ]
+          for name in preferred:
+              for _, devices in sorted_runtimes:
+                  for d in devices:
+                      if d.get("isAvailable") and d.get("name") == name:
+                          print(d["udid"])
+                          sys.exit(0)
+          for prefix in ("iPad Pro 13-inch", "iPad Pro", "iPad Air 13-inch", "iPad"):
+              for _, devices in sorted_runtimes:
+                  for d in devices:
+                      if d.get("isAvailable") and prefix in d.get("name", ""):
+                          print(d["udid"])
+                          sys.exit(0)
+          sys.exit(1)
+          PYIPAD
+          IPAD_UDID="$(cat "$RUNNER_TEMP/ipad_udid.txt")"
+          echo "udid=$IPAD_UDID" >> "$GITHUB_OUTPUT"
+          echo "Selected iPad Simulator UDID: $IPAD_UDID"
+          xcrun simctl boot "$IPAD_UDID" || true
+          xcrun simctl bootstatus "$IPAD_UDID" -b
+
+      - name: Run UI Tests (OptionBriefUITests on iPad Pro 13-inch M4)
+        run: |
+          rm -rf build/UITestResults_iPad.xcresult
+          mkdir -p build
+          set -o pipefail
+          xcodebuild test \
+            -project OptionBrief.xcodeproj \
+            -scheme "${SCHEME}" \
+            -derivedDataPath build/DerivedData \
+            -destination "platform=iOS Simulator,id=${{ steps.ipad_sim.outputs.udid }}" \
+            -configuration Debug \
+            -only-testing:OptionBriefUITests \
+            -resultBundlePath build/UITestResults_iPad.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO | tee build/xcodebuild_ipad_ui_test.log
+
+      - name: Extract All UI Test Screenshots from xcresult
+        if: always()
+        run: |
+          mkdir -p build/screenshots build/attachments_iphone_raw build/attachments_ipad_raw
+          if [ -d "build/UITestResults_iPhone.xcresult" ]; then
+            xcrun xcresulttool export attachments \
+              --path build/UITestResults_iPhone.xcresult \
+              --output-path build/attachments_iphone_raw || true
+          fi
+          if [ -d "build/UITestResults_iPad.xcresult" ]; then
+            xcrun xcresulttool export attachments \
+              --path build/UITestResults_iPad.xcresult \
+              --output-path build/attachments_ipad_raw || true
+          fi
+          python3 - <<'PYEXT'
+          import glob, json, os, shutil
+          out_dir = "build/screenshots"
+          os.makedirs(out_dir, exist_ok=True)
+          total_copied = 0
+          sources = [
+              ("iphone", "build/attachments_iphone_raw"),
+              ("ipad", "build/attachments_ipad_raw"),
+          ]
+          for prefix, raw_dir in sources:
+              if not os.path.isdir(raw_dir):
+                  continue
+              copied = 0
+              manifest = os.path.join(raw_dir, "manifest.json")
+              if os.path.exists(manifest):
+                  with open(manifest, encoding="utf-8") as f:
+                      entries = json.load(f)
+                  for test_entry in entries:
+                      for att in test_entry.get("attachments", []):
+                          exported = att.get("exportedFileName", "")
+                          suggested = att.get("suggestedHumanReadableName", exported)
+                          src = os.path.join(raw_dir, exported)
+                          if os.path.exists(src) and exported.lower().endswith(".png"):
+                              base = suggested if suggested.lower().endswith(".png") else f"{suggested}.png"
+                              safe_name = "".join(c if c.isalnum() or c in "._-" else "_" for c in base)
+                              if not safe_name.lower().startswith(f"{prefix}_"):
+                                  safe_name = f"{prefix}_{safe_name}"
+                              dest = os.path.join(out_dir, safe_name)
+                              if os.path.exists(dest):
+                                  stem, ext = os.path.splitext(safe_name)
+                                  dest = os.path.join(out_dir, f"{stem}_{copied}{ext}")
+                              shutil.copy2(src, dest)
+                              copied += 1
+              if copied == 0:
+                  for src in glob.glob(os.path.join(raw_dir, "**", "*.png"), recursive=True):
+                      safe_name = os.path.basename(src)
+                      if not safe_name.lower().startswith(f"{prefix}_"):
+                          safe_name = f"{prefix}_{safe_name}"
+                      shutil.copy2(src, os.path.join(out_dir, safe_name))
+                      copied += 1
+              total_copied += copied
+          print(f"Extracted {total_copied} screenshot PNG(s) to {out_dir}")
+          PYEXT
+          ls -la build/screenshots
+
+      - name: Upload UI Test Screenshots & Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: optionbrief-screenshots-and-logs
+          path: |
+            build/screenshots/
+            build/xcodebuild_unit_test.log
+            build/xcodebuild_iphone_ui_test.log
+            build/xcodebuild_ipad_ui_test.log
+          if-no-files-found: warn
+
+  archive-and-upload:
+    name: Archive, Sign, Validate & Upload via asc (macos-15)
+    needs: build-and-test
+    if: github.event_name == 'workflow_dispatch' && (inputs.release_testflight == true || inputs.submit_appstore == true)
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Extract Marketing Version from project.yml
+        id: version
+        run: |
+          python3 - <<'PYV' > "$RUNNER_TEMP/marketing_version.txt"
+          import re, sys
+          text = open("project.yml", encoding="utf-8").read()
+          m = re.search(r'^\s*MARKETING_VERSION:\s*["\']?([0-9]+(?:\.[0-9]+)*)["\']?\s*(?:#.*)?$', text, re.MULTILINE)
+          if not m:
+              sys.stderr.write("ERROR: Could not extract MARKETING_VERSION from project.yml\n")
+              sys.exit(1)
+          print(m.group(1))
+          PYV
+          MARKETING_VERSION="$(cat "$RUNNER_TEMP/marketing_version.txt")"
+          echo "marketing_version=${MARKETING_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Detected MARKETING_VERSION=${MARKETING_VERSION}, BUILD_NUMBER=${{ github.run_number }}"
+
+      - name: Select Latest Compatible Xcode
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          python3 - <<'PYX' > "$RUNNER_TEMP/xcode_dev_dir.txt"
+          import glob, json, os, subprocess
+          runtimes = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "runtimes", "-j"])).get("runtimes", [])
+          avail_ios = {r.get("version", "") for r in runtimes if r.get("isAvailable") and r.get("platform") == "iOS"}
+          cands = sorted(glob.glob("/Applications/Xcode*.app"), reverse=True)
+          for app in cands:
+              dev = os.path.join(app, "Contents/Developer")
+              try:
+                  sdk = subprocess.check_output(
+                      ["xcrun", "--sdk", "iphonesimulator", "--show-sdk-version"],
+                      env={**os.environ, "DEVELOPER_DIR": dev},
+                      text=True,
+                  ).strip()
+              except Exception:
+                  continue
+              if any(v.startswith(sdk) or sdk.startswith(v) for v in avail_ios):
+                  print(dev)
+                  raise SystemExit(0)
+          print(os.path.join(cands[0], "Contents/Developer") if cands else "/Applications/Xcode.app/Contents/Developer")
+          PYX
+          BEST="$(cat "$RUNNER_TEMP/xcode_dev_dir.txt")"
+          sudo xcode-select -s "$BEST"
+          xcodebuild -version
+
+      - name: Install XcodeGen & Generate Project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Import Distribution Certificate & Provisioning Profiles
+        id: signing
+        env:
+          IOS_CERT_P12_BASE64: ${{ secrets.IOS_CERT_P12_BASE64 || secrets.BUILD_CERTIFICATE_BASE64 }}
+          IOS_CERT_P12_PASSWORD: ${{ secrets.IOS_CERT_P12_PASSWORD || secrets.P12_PASSWORD }}
+          IOS_APP_PROFILE_BASE64: ${{ secrets.IOS_APP_PROFILE_BASE64 || secrets.PROVISIONING_PROFILE_APP_BASE64 }}
+          IOS_WIDGET_PROFILE_BASE64: ${{ secrets.IOS_WIDGET_PROFILE_BASE64 || secrets.PROVISIONING_PROFILE_WIDGET_BASE64 }}
+        run: |
+          if [ -z "$IOS_CERT_P12_BASE64" ] || [ -z "$IOS_APP_PROFILE_BASE64" ] || [ -z "$IOS_WIDGET_PROFILE_BASE64" ]; then
+            echo "ERROR: Missing required signing secrets (IOS_CERT_P12_BASE64, IOS_APP_PROFILE_BASE64, IOS_WIDGET_PROFILE_BASE64)."
+            exit 1
+          fi
+
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+          KEYCHAIN_PASS="$(openssl rand -hex 16)"
+
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+          echo "$IOS_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" \
+            -P "$IOS_CERT_P12_PASSWORD" \
+            -A -t cert -f pkcs12 \
+            -k "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+          PROFILES_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$PROFILES_DIR"
+
+          install_profile() {
+            local b64="$1"
+            local tmp_file="$2"
+            local out_name_file="$3"
+            echo "$b64" | base64 --decode > "$tmp_file"
+            local decoded_plist="$RUNNER_TEMP/decoded_profile.plist"
+            security cms -D -i "$tmp_file" > "$decoded_plist"
+            local uuid
+            local pname
+            uuid=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$decoded_plist")
+            pname=$(/usr/libexec/PlistBuddy -c 'Print :Name' "$decoded_plist")
+            rm -f "$decoded_plist"
+            cp "$tmp_file" "$PROFILES_DIR/${uuid}.mobileprovision"
+            printf '%s' "$pname" > "$out_name_file"
+            echo "Installed provisioning profile '${pname}' (UUID: ${uuid})"
+          }
+
+          install_profile "$IOS_APP_PROFILE_BASE64" "$RUNNER_TEMP/app.mobileprovision" "$RUNNER_TEMP/app_profile_name.txt"
+          install_profile "$IOS_WIDGET_PROFILE_BASE64" "$RUNNER_TEMP/widget.mobileprovision" "$RUNNER_TEMP/widget_profile_name.txt"
+
+          APP_PROFILE_NAME="$(cat "$RUNNER_TEMP/app_profile_name.txt")"
+          WIDGET_PROFILE_NAME="$(cat "$RUNNER_TEMP/widget_profile_name.txt")"
+          echo "app_profile_name=${APP_PROFILE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "widget_profile_name=${WIDGET_PROFILE_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Archive Signed Release Build
+        run: |
+          mkdir -p build
+          xcodebuild archive \
+            -project OptionBrief.xcodeproj \
+            -scheme "${SCHEME}" \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath build/OptionBrief.xcarchive \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            DEVELOPMENT_TEAM="${TEAM_ID}" \
+            APP_PROVISIONING_PROFILE_SPECIFIER="${{ steps.signing.outputs.app_profile_name }}" \
+            WIDGET_PROVISIONING_PROFILE_SPECIFIER="${{ steps.signing.outputs.widget_profile_name }}"
+
+      - name: Export Signed App Store IPA
+        env:
+          APP_PROFILE_NAME: ${{ steps.signing.outputs.app_profile_name }}
+          WIDGET_PROFILE_NAME: ${{ steps.signing.outputs.widget_profile_name }}
+        run: |
+          python3 - <<'PYEXP'
+          import os, plistlib
+          export_options = {
+              "destination": "export",
+              "method": "app-store-connect",
+              "signingStyle": "manual",
+              "teamID": os.environ["TEAM_ID"],
+              "stripSwiftSymbols": True,
+              "uploadSymbols": True,
+              "provisioningProfiles": {
+                  os.environ["APP_BUNDLE_ID"]: os.environ["APP_PROFILE_NAME"],
+                  os.environ["WIDGET_BUNDLE_ID"]: os.environ["WIDGET_PROFILE_NAME"],
+              },
+          }
+          with open("build/ExportOptions.plist", "wb") as f:
+              plistlib.dump(export_options, f)
+          PYEXP
+
+          xcodebuild -exportArchive \
+            -archivePath build/OptionBrief.xcarchive \
+            -exportOptionsPlist build/ExportOptions.plist \
+            -exportPath build/export
+
+          ls -lh build/export/
+
+      - name: Validate Signed IPA Structure & Code Signature
+        run: |
+          IPA_PATH="build/export/OptionBrief.ipa"
+          if [ ! -f "$IPA_PATH" ]; then
+            echo "ERROR: Exported IPA not found at $IPA_PATH"
+            exit 1
+          fi
+          rm -rf "$RUNNER_TEMP/ipa_verify"
+          mkdir -p "$RUNNER_TEMP/ipa_verify"
+          unzip -q "$IPA_PATH" -d "$RUNNER_TEMP/ipa_verify"
+          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/ipa_verify/Payload/OptionBrief.app"
+          test -f "$RUNNER_TEMP/ipa_verify/Payload/OptionBrief.app/PrivacyInfo.xcprivacy"
+          test -f "$RUNNER_TEMP/ipa_verify/Payload/OptionBrief.app/PlugIns/OptionBriefWidget.appex/PrivacyInfo.xcprivacy"
+          echo "Signed IPA code signature and privacy manifests verified."
+
+      - name: Upload & Validate IPA via asc CLI
+        id: asc_upload
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_B64: ${{ secrets.ASC_PRIVATE_KEY_B64 || secrets.ASC_PRIVATE_KEY_BASE64 }}
+          CONFIGURED_ASC_APP_ID: ${{ vars.ASC_APP_ID || secrets.ASC_APP_ID }}
+          MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
+          ASC_UPLOAD_TIMEOUT_SECONDS: "600"
+        run: |
+          if [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_PRIVATE_KEY_B64" ]; then
+            echo "ERROR: Missing ASC API credentials (ASC_KEY_ID, ASC_ISSUER_ID, ASC_PRIVATE_KEY_B64)."
+            exit 1
+          fi
+
+          if ! command -v asc >/dev/null 2>&1; then
+            curl -fsSL https://asccli.sh/install | bash
+            export PATH="$HOME/.local/bin:$PATH"
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          fi
+          asc --version
+
+          echo "$ASC_PRIVATE_KEY_B64" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
+          chmod 600 "$RUNNER_TEMP/AuthKey.p8"
+          export ASC_BYPASS_KEYCHAIN=1
+          export ASC_PRIVATE_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+
+          if [ -n "$CONFIGURED_ASC_APP_ID" ]; then
+            RESOLVED_ASC_APP_ID="$CONFIGURED_ASC_APP_ID"
+          else
+            asc apps list --bundle-id "${APP_BUNDLE_ID}" --output json > "$RUNNER_TEMP/asc_app_lookup.json"
+            python3 -c 'import json, os, sys; items = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "asc_app_lookup.json"), encoding="utf-8")).get("data", []); sys.exit("ERROR: App not found in App Store Connect for bundle ID.") if not items else print(items[0]["id"])' > "$RUNNER_TEMP/asc_app_id.txt"
+            RESOLVED_ASC_APP_ID="$(cat "$RUNNER_TEMP/asc_app_id.txt")"
+          fi
+          echo "app_id=${RESOLVED_ASC_APP_ID}" >> "$GITHUB_OUTPUT"
+          echo "Resolved ASC_APP_ID=${RESOLVED_ASC_APP_ID}"
+
+          asc publish testflight \
+            --app "${RESOLVED_ASC_APP_ID}" \
+            --ipa "build/export/OptionBrief.ipa" \
+            --upload-only \
+            --wait \
+            --output json
+
+          asc validate \
+            --app "${RESOLVED_ASC_APP_ID}" \
+            --version "${MARKETING_VERSION}" \
+            --platform IOS \
+            --ipa "build/export/OptionBrief.ipa" \
+            --output json || true
+
+      - name: Submit to App Store Review (Explicit Opt-In Only)
+        if: inputs.submit_appstore == true
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_B64: ${{ secrets.ASC_PRIVATE_KEY_B64 || secrets.ASC_PRIVATE_KEY_BASE64 }}
+          RESOLVED_ASC_APP_ID: ${{ steps.asc_upload.outputs.app_id }}
+          MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
+          SUBMIT_APPSTORE_INPUT: ${{ inputs.submit_appstore }}
+        run: |
+          if [ "${SUBMIT_APPSTORE_INPUT}" != "true" ]; then
+            echo "submit_appstore is not 'true'; refusing to submit to App Store Review."
+            exit 0
+          fi
+          export PATH="$HOME/.local/bin:$PATH"
+          if [ ! -f "$RUNNER_TEMP/AuthKey.p8" ]; then
+            echo "$ASC_PRIVATE_KEY_B64" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
+            chmod 600 "$RUNNER_TEMP/AuthKey.p8"
+          fi
+          export ASC_BYPASS_KEYCHAIN=1
+          export ASC_PRIVATE_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+
+          asc validate \
+            --app "${RESOLVED_ASC_APP_ID}" \
+            --version "${MARKETING_VERSION}" \
+            --platform IOS \
+            --ipa "build/export/OptionBrief.ipa" \
+            --output json
+
+          asc publish appstore \
+            --app "${RESOLVED_ASC_APP_ID}" \
+            --ipa "build/export/OptionBrief.ipa" \
+            --version "${MARKETING_VERSION}" \
+            --wait \
+            --submit \
+            --confirm \
+            --output json
+
+      - name: Clean Up Ephemeral Signing Artifacts
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" || true
+          rm -rf "$RUNNER_TEMP/ipa_verify"
+          rm -f "$RUNNER_TEMP/cert.p12" \
+                "$RUNNER_TEMP/app.mobileprovision" \
+                "$RUNNER_TEMP/widget.mobileprovision" \
+                "$RUNNER_TEMP/AuthKey.p8" \
+                "$RUNNER_TEMP/decoded_profile.plist"

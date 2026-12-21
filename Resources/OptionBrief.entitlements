@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- Minimal entitlements matching MacroPulse so Apple App Store manual signing
+     succeeds with zero capability mismatch. Add com.apple.security.application-groups
+     with group.com.kzg.optionbrief only after provisioning the App Group on
+     Apple Developer Portal and regenerating App + Widget profiles. -->
+<dict/>
+</plist>

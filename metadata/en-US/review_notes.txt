@@ -1,0 +1,26 @@
+App Review Notes — OptionBrief (com.kzg.optionbrief) — v1.00
+
+1. 100% Free Analytics Tool — No Login, Account, or Paywall:
+   - OptionBrief is completely free with zero user accounts, zero sign-in walls, and zero in-app purchases or subscriptions.
+   - All 6 analytical lenses (Overview, Daily Sheet Report, Flow Tape, Cross-Day Trends, Intraday Heatmap & Risk Radar, and 4-Quadrant Rotation), Symbol Focus, Strategy Payoff Lab, Symbol Duel, Custom Watchlist Desks, Export Studio (PNG/PDF), and Home/Lock Screen Widgets are immediately accessible on first launch.
+
+2. Offline-First Built-In Historical Baseline (No API Key Needed for Review):
+   - OptionBrief bundles a complete, deterministic 576-session US options historical baseline (2024-05-17 through 2026-12-18) plus sample option chains so reviewers can test every chart, filter, calendar date, payoff curve, and export immediately offline or in restricted network environments with zero setup.
+
+3. Optional Massive.com Live Options Chain Integration (BYOK in Keychain):
+   - Users who already hold a Massive.com (formerly Polygon.io) market data API key may optionally enter it in Settings -> Massive Data Source to fetch live read-only option chain snapshots, market status, and Greeks over HTTPS directly from api.massive.com (with api.polygon.io fallback), or configure their own self-hosted HTTPS relay endpoint.
+   - Any user-provided API key is stored strictly on-device in the encrypted iOS Keychain (kSecClassGenericPassword, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly), never written to UserDefaults, never transmitted to KZG servers, and can be deleted with one tap.
+   - If no key is configured, or if a key is invalid/rate-limited/offline, the app displays a clear data-source status badge and continues functioning smoothly on the built-in historical baseline.
+
+4. Strict Non-Financial-Advice & Educational Analytics Disclaimer:
+   - OptionBrief is strictly an informational and educational options data visualization tool.
+   - It does NOT offer brokerage services, order routing, trade execution, account custody, real-money wagering, or personalized investment advice. Clear disclaimers are displayed in Settings, Payoff Lab, and exported Daily Sheets.
+
+5. Privacy, Permissions & Manifest Accuracy:
+   - Zero user tracking, zero advertising SDKs, and zero third-party analytics SDKs (NSPrivacyTracking = false, empty NSPrivacyCollectedDataTypes).
+   - Both app and widget PrivacyInfo.xcprivacy files strictly declare CA92.1 (UserDefaults) for on-device preferences, custom desks, local notes, alert rules, and cached snapshots.
+   - Photo Library add-only permission (NSPhotoLibraryAddUsageDescription) is NEVER requested on launch; it is requested solely when a user explicitly taps Save to Photos after rendering a PNG Daily Sheet in Export Studio.
+
+6. Bilingual, Dual-Theme, iPad Pro & Widgets:
+   - Switch instantly between English and Simplified Chinese, and between System, Obsidian Dark, and Warm Ivory Light themes.
+   - Supports Universal iPhone and iPad Pro dual-pane layouts, bundled WidgetKit extension (com.kzg.optionbrief.widget), and optionbrief:// deep links.

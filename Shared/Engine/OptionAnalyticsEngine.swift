@@ -1,0 +1,1421 @@
+import Foundation
+
+// MARK: - Analytics Result Types
+
+public struct SessionPercentileMetric: Codable, Hashable, Sendable {
+    public let value: Double
+    public let percentile: Double
+    public let highRank: Int
+    public let totalSessions: Int
+
+    public init(value: Double, percentile: Double, highRank: Int, totalSessions: Int) {
+        self.value = value
+        self.percentile = percentile
+        self.highRank = highRank
+        self.totalSessions = totalSessions
+    }
+}
+
+public struct SessionPercentilesResult: Codable, Hashable, Sendable {
+    public let totalSessions: Int
+    public let volume: SessionPercentileMetric
+    public let premium: SessionPercentileMetric
+    public let premiumPerContract: SessionPercentileMetric
+    public let cpRatio: SessionPercentileMetric
+    public let stockShare: SessionPercentileMetric
+
+    public init(
+        totalSessions: Int,
+        volume: SessionPercentileMetric,
+        premium: SessionPercentileMetric,
+        premiumPerContract: SessionPercentileMetric,
+        cpRatio: SessionPercentileMetric,
+        stockShare: SessionPercentileMetric
+    ) {
+        self.totalSessions = totalSessions
+        self.volume = volume
+        self.premium = premium
+        self.premiumPerContract = premiumPerContract
+        self.cpRatio = cpRatio
+        self.stockShare = stockShare
+    }
+}
+
+public struct FiveDayStageSummary: Codable, Hashable, Sendable {
+    public let startDateISO: String
+    public let endDateISO: String
+    public let currentAvgVolTenK: Double
+    public let priorAvgVolTenK: Double
+    public let volChangePct: Double
+    public let currentAvgPremB: Double
+    public let priorAvgPremB: Double
+    public let premChangePct: Double
+    public let currentAvgCP: Double
+    public let priorAvgCP: Double
+    public let cpDelta: Double
+    public let currentStockSharePct: Double
+    public let priorStockSharePct: Double
+    public let stockShareDeltaPt: Double
+    public let upSteps: Int
+    public let totalSteps: Int
+    public let stageHighDateISO: String
+    public let stageHighVolTenK: Double
+    public let stageLowDateISO: String
+    public let stageLowVolTenK: Double
+    public let closingRankInStage: Int
+    public let verdictEN: String
+    public let verdictZH: String
+
+    public init(
+        startDateISO: String,
+        endDateISO: String,
+        currentAvgVolTenK: Double,
+        priorAvgVolTenK: Double,
+        volChangePct: Double,
+        currentAvgPremB: Double,
+        priorAvgPremB: Double,
+        premChangePct: Double,
+        currentAvgCP: Double,
+        priorAvgCP: Double,
+        cpDelta: Double,
+        currentStockSharePct: Double,
+        priorStockSharePct: Double,
+        stockShareDeltaPt: Double,
+        upSteps: Int,
+        totalSteps: Int,
+        stageHighDateISO: String,
+        stageHighVolTenK: Double,
+        stageLowDateISO: String,
+        stageLowVolTenK: Double,
+        closingRankInStage: Int,
+        verdictEN: String,
+        verdictZH: String
+    ) {
+        self.startDateISO = startDateISO
+        self.endDateISO = endDateISO
+        self.currentAvgVolTenK = currentAvgVolTenK
+        self.priorAvgVolTenK = priorAvgVolTenK
+        self.volChangePct = volChangePct
+        self.currentAvgPremB = currentAvgPremB
+        self.priorAvgPremB = priorAvgPremB
+        self.premChangePct = premChangePct
+        self.currentAvgCP = currentAvgCP
+        self.priorAvgCP = priorAvgCP
+        self.cpDelta = cpDelta
+        self.currentStockSharePct = currentStockSharePct
+        self.priorStockSharePct = priorStockSharePct
+        self.stockShareDeltaPt = stockShareDeltaPt
+        self.upSteps = upSteps
+        self.totalSteps = totalSteps
+        self.stageHighDateISO = stageHighDateISO
+        self.stageHighVolTenK = stageHighVolTenK
+        self.stageLowDateISO = stageLowDateISO
+        self.stageLowVolTenK = stageLowVolTenK
+        self.closingRankInStage = closingRankInStage
+        self.verdictEN = verdictEN
+        self.verdictZH = verdictZH
+    }
+}
+
+public struct RhythmBandMetric: Codable, Hashable, Sendable {
+    public let label: String
+    public let volDeltaPct: Double
+    public let premDeltaPct: Double
+    public let cpDelta: Double
+
+    public init(label: String, volDeltaPct: Double, premDeltaPct: Double, cpDelta: Double) {
+        self.label = label
+        self.volDeltaPct = volDeltaPct
+        self.premDeltaPct = premDeltaPct
+        self.cpDelta = cpDelta
+    }
+}
+
+public struct ShortMidLongRhythm: Codable, Hashable, Sendable {
+    public let compositeDeltaPct: Double
+    public let band5D: RhythmBandMetric
+    public let band20D: RhythmBandMetric
+    public let band60D: RhythmBandMetric
+
+    public init(
+        compositeDeltaPct: Double,
+        band5D: RhythmBandMetric,
+        band20D: RhythmBandMetric,
+        band60D: RhythmBandMetric
+    ) {
+        self.compositeDeltaPct = compositeDeltaPct
+        self.band5D = band5D
+        self.band20D = band20D
+        self.band60D = band60D
+    }
+}
+
+public struct ClosingDayConfirmation: Codable, Hashable, Sendable {
+    public let prevDateISO: String
+    public let currentDateISO: String
+    public let volDeltaPct: Double
+    public let premDeltaPct: Double
+    public let cpDelta: Double
+    public let prevCP: Double
+    public let currentCP: Double
+    public let stockShareDeltaPt: Double
+    public let prevStockSharePct: Double
+    public let currentStockSharePct: Double
+    public let premPerContractDeltaPct: Double
+    public let prevPremPerContract: Double
+    public let currentPremPerContract: Double
+    public let confirmedCount: Int
+    public let verdictEN: String
+    public let verdictZH: String
+
+    public init(
+        prevDateISO: String,
+        currentDateISO: String,
+        volDeltaPct: Double,
+        premDeltaPct: Double,
+        cpDelta: Double,
+        prevCP: Double,
+        currentCP: Double,
+        stockShareDeltaPt: Double,
+        prevStockSharePct: Double,
+        currentStockSharePct: Double,
+        premPerContractDeltaPct: Double,
+        prevPremPerContract: Double,
+        currentPremPerContract: Double,
+        confirmedCount: Int,
+        verdictEN: String,
+        verdictZH: String
+    ) {
+        self.prevDateISO = prevDateISO
+        self.currentDateISO = currentDateISO
+        self.volDeltaPct = volDeltaPct
+        self.premDeltaPct = premDeltaPct
+        self.cpDelta = cpDelta
+        self.prevCP = prevCP
+        self.currentCP = currentCP
+        self.stockShareDeltaPt = stockShareDeltaPt
+        self.prevStockSharePct = prevStockSharePct
+        self.currentStockSharePct = currentStockSharePct
+        self.premPerContractDeltaPct = premPerContractDeltaPct
+        self.prevPremPerContract = prevPremPerContract
+        self.currentPremPerContract = currentPremPerContract
+        self.confirmedCount = confirmedCount
+        self.verdictEN = verdictEN
+        self.verdictZH = verdictZH
+    }
+}
+
+public struct RangePositionSummary: Codable, Hashable, Sendable {
+    public let rankIn20D: Int
+    public let count20D: Int
+    public let position20DPct: Double
+    public let rankIn60D: Int
+    public let count60D: Int
+    public let position60DPct: Double
+    public let high20DDateISO: String
+    public let high20DVolTenK: Double
+    public let low20DDateISO: String
+    public let low20DVolTenK: Double
+
+    public init(
+        rankIn20D: Int,
+        count20D: Int,
+        position20DPct: Double,
+        rankIn60D: Int,
+        count60D: Int,
+        position60DPct: Double,
+        high20DDateISO: String,
+        high20DVolTenK: Double,
+        low20DDateISO: String,
+        low20DVolTenK: Double
+    ) {
+        self.rankIn20D = rankIn20D
+        self.count20D = count20D
+        self.position20DPct = position20DPct
+        self.rankIn60D = rankIn60D
+        self.count60D = count60D
+        self.position60DPct = position60DPct
+        self.high20DDateISO = high20DDateISO
+        self.high20DVolTenK = high20DVolTenK
+        self.low20DDateISO = low20DDateISO
+        self.low20DVolTenK = low20DVolTenK
+    }
+}
+
+public struct IntradayRiskRadarResult: Codable, Hashable, Sendable {
+    public let riskScore: Int
+    public let peakShockSlot: String
+    public let peakShockDeltaPct: Double
+    public let peakShockVolumeTenK: Double
+    public let peakShockSharePct: Double
+    public let peakVolumeSlot: String
+    public let peakVolumeTenK: Double
+    public let defensiveCPSlot: String
+    public let defensiveCPRatio: Double
+    public let callChaseSlot: String
+    public let callChaseCPRatio: Double
+    public let top3BucketConcentrationPct: Double
+    public let top3BucketSlots: [String]
+    public let top3SymbolConcentrationPct: Double
+    public let top3Symbols: [String]
+    public let hotBucketCount: Int
+    public let coolBucketCount: Int
+    public let openHourPct: Double
+    public let middayPct: Double
+    public let closeHourPct: Double
+    public let openVs20DPct: Double
+    public let middayVs20DPct: Double
+    public let closeVs20DPct: Double
+    public let openingLeadSymbol: String
+    public let openingLeadPct: Double
+    public let middayHoldSymbol: String
+    public let middayHoldPct: Double
+    public let closingLiftSymbol: String
+    public let closingLiftPt: Double
+
+    public init(
+        riskScore: Int,
+        peakShockSlot: String,
+        peakShockDeltaPct: Double,
+        peakShockVolumeTenK: Double,
+        peakShockSharePct: Double,
+        peakVolumeSlot: String,
+        peakVolumeTenK: Double,
+        defensiveCPSlot: String,
+        defensiveCPRatio: Double,
+        callChaseSlot: String,
+        callChaseCPRatio: Double,
+        top3BucketConcentrationPct: Double,
+        top3BucketSlots: [String],
+        top3SymbolConcentrationPct: Double,
+        top3Symbols: [String],
+        hotBucketCount: Int,
+        coolBucketCount: Int,
+        openHourPct: Double,
+        middayPct: Double,
+        closeHourPct: Double,
+        openVs20DPct: Double,
+        middayVs20DPct: Double,
+        closeVs20DPct: Double,
+        openingLeadSymbol: String,
+        openingLeadPct: Double,
+        middayHoldSymbol: String,
+        middayHoldPct: Double,
+        closingLiftSymbol: String,
+        closingLiftPt: Double
+    ) {
+        self.riskScore = riskScore
+        self.peakShockSlot = peakShockSlot
+        self.peakShockDeltaPct = peakShockDeltaPct
+        self.peakShockVolumeTenK = peakShockVolumeTenK
+        self.peakShockSharePct = peakShockSharePct
+        self.peakVolumeSlot = peakVolumeSlot
+        self.peakVolumeTenK = peakVolumeTenK
+        self.defensiveCPSlot = defensiveCPSlot
+        self.defensiveCPRatio = defensiveCPRatio
+        self.callChaseSlot = callChaseSlot
+        self.callChaseCPRatio = callChaseCPRatio
+        self.top3BucketConcentrationPct = top3BucketConcentrationPct
+        self.top3BucketSlots = top3BucketSlots
+        self.top3SymbolConcentrationPct = top3SymbolConcentrationPct
+        self.top3Symbols = top3Symbols
+        self.hotBucketCount = hotBucketCount
+        self.coolBucketCount = coolBucketCount
+        self.openHourPct = openHourPct
+        self.middayPct = middayPct
+        self.closeHourPct = closeHourPct
+        self.openVs20DPct = openVs20DPct
+        self.middayVs20DPct = middayVs20DPct
+        self.closeVs20DPct = closeVs20DPct
+        self.openingLeadSymbol = openingLeadSymbol
+        self.openingLeadPct = openingLeadPct
+        self.middayHoldSymbol = middayHoldSymbol
+        self.middayHoldPct = middayHoldPct
+        self.closingLiftSymbol = closingLiftSymbol
+        self.closingLiftPt = closingLiftPt
+    }
+}
+
+public struct RotationAnalyticsResult: Codable, Hashable, Sendable {
+    public let totalCount: Int
+    public let warmCount: Int
+    public let coolCount: Int
+    public let netBreadth: Int
+    public let breadthPct: Double
+    public let bothWarming: [DailyOptionTickerRow]
+    public let premiumFirst: [DailyOptionTickerRow]
+    public let volumeFirst: [DailyOptionTickerRow]
+    public let bothCooling: [DailyOptionTickerRow]
+    public let capitalConfirmationRatePct: Double
+    public let sameDirectionCount: Int
+    public let premiumFastCount: Int
+    public let volumeFastCount: Int
+    public let premiumAccelerationLeader: DailyOptionTickerRow?
+    public let premiumAccelerationSpreadPt: Double
+    public let volumeAccelerationLeader: DailyOptionTickerRow?
+    public let volumeAccelerationSpreadPt: Double
+    public let callLead: DailyOptionTickerRow?
+    public let putDefenseLead: DailyOptionTickerRow?
+    public let warmingRanked: [DailyOptionTickerRow]
+    public let coolingRanked: [DailyOptionTickerRow]
+
+    public init(
+        totalCount: Int,
+        warmCount: Int,
+        coolCount: Int,
+        netBreadth: Int,
+        breadthPct: Double,
+        bothWarming: [DailyOptionTickerRow],
+        premiumFirst: [DailyOptionTickerRow],
+        volumeFirst: [DailyOptionTickerRow],
+        bothCooling: [DailyOptionTickerRow],
+        capitalConfirmationRatePct: Double,
+        sameDirectionCount: Int,
+        premiumFastCount: Int,
+        volumeFastCount: Int,
+        premiumAccelerationLeader: DailyOptionTickerRow?,
+        premiumAccelerationSpreadPt: Double,
+        volumeAccelerationLeader: DailyOptionTickerRow?,
+        volumeAccelerationSpreadPt: Double,
+        callLead: DailyOptionTickerRow?,
+        putDefenseLead: DailyOptionTickerRow?,
+        warmingRanked: [DailyOptionTickerRow],
+        coolingRanked: [DailyOptionTickerRow]
+    ) {
+        self.totalCount = totalCount
+        self.warmCount = warmCount
+        self.coolCount = coolCount
+        self.netBreadth = netBreadth
+        self.breadthPct = breadthPct
+        self.bothWarming = bothWarming
+        self.premiumFirst = premiumFirst
+        self.volumeFirst = volumeFirst
+        self.bothCooling = bothCooling
+        self.capitalConfirmationRatePct = capitalConfirmationRatePct
+        self.sameDirectionCount = sameDirectionCount
+        self.premiumFastCount = premiumFastCount
+        self.volumeFastCount = volumeFastCount
+        self.premiumAccelerationLeader = premiumAccelerationLeader
+        self.premiumAccelerationSpreadPt = premiumAccelerationSpreadPt
+        self.volumeAccelerationLeader = volumeAccelerationLeader
+        self.volumeAccelerationSpreadPt = volumeAccelerationSpreadPt
+        self.callLead = callLead
+        self.putDefenseLead = putDefenseLead
+        self.warmingRanked = warmingRanked
+        self.coolingRanked = coolingRanked
+    }
+}
+
+public struct BlackScholesResult: Codable, Hashable, Sendable {
+    public let price: Double
+    public let delta: Double
+    public let gamma: Double
+    public let thetaDaily: Double
+    public let vegaPer1PctIV: Double
+    public let intrinsicValue: Double
+    public let timeValue: Double
+
+    public init(
+        price: Double,
+        delta: Double,
+        gamma: Double,
+        thetaDaily: Double,
+        vegaPer1PctIV: Double,
+        intrinsicValue: Double,
+        timeValue: Double
+    ) {
+        self.price = price
+        self.delta = delta
+        self.gamma = gamma
+        self.thetaDaily = thetaDaily
+        self.vegaPer1PctIV = vegaPer1PctIV
+        self.intrinsicValue = intrinsicValue
+        self.timeValue = timeValue
+    }
+}
+
+public struct PayoffCurvePoint: Codable, Hashable, Sendable {
+    public let underlyingPrice: Double
+    public let expirationPnL: Double
+    public let currentPnL: Double
+
+    public init(underlyingPrice: Double, expirationPnL: Double, currentPnL: Double) {
+        self.underlyingPrice = underlyingPrice
+        self.expirationPnL = expirationPnL
+        self.currentPnL = currentPnL
+    }
+}
+
+public struct PayoffCurveResult: Codable, Hashable, Sendable {
+    public let points: [PayoffCurvePoint]
+    public let breakEvens: [Double]
+    public let maxProfit: Double
+    public let maxLoss: Double
+    public let netDebitOrCredit: Double
+    public let netDelta: Double
+    public let netGamma: Double
+    public let netThetaDaily: Double
+    public let netVega: Double
+    public let isMaxProfitUnlimited: Bool
+    public let isMaxLossUnlimited: Bool
+
+    public init(
+        points: [PayoffCurvePoint],
+        breakEvens: [Double],
+        maxProfit: Double,
+        maxLoss: Double,
+        netDebitOrCredit: Double,
+        netDelta: Double,
+        netGamma: Double,
+        netThetaDaily: Double,
+        netVega: Double,
+        isMaxProfitUnlimited: Bool,
+        isMaxLossUnlimited: Bool
+    ) {
+        self.points = points
+        self.breakEvens = breakEvens
+        self.maxProfit = maxProfit
+        self.maxLoss = maxLoss
+        self.netDebitOrCredit = netDebitOrCredit
+        self.netDelta = netDelta
+        self.netGamma = netGamma
+        self.netThetaDaily = netThetaDaily
+        self.netVega = netVega
+        self.isMaxProfitUnlimited = isMaxProfitUnlimited
+        self.isMaxLossUnlimited = isMaxLossUnlimited
+    }
+}
+
+// MARK: - Option Analytics Engine
+
+public enum OptionAnalyticsEngine: Sendable {
+
+    // MARK: - Numeric Safety Helpers
+
+    public static func finite(_ value: Double, fallback: Double = 0.0) -> Double {
+        value.isFinite ? value : (fallback.isFinite ? fallback : 0.0)
+    }
+
+    public static func clamped(_ value: Double, min lower: Double, max upper: Double, fallback: Double = 0.0) -> Double {
+        let safe = finite(value, fallback: fallback)
+        if upper < lower { return lower }
+        return Swift.min(Swift.max(safe, lower), upper)
+    }
+
+    public static func safeInt(_ value: Double, fallback: Int = 0) -> Int {
+        guard value.isFinite else { return fallback }
+        let bounded = clamped(value, min: Double(Int.min / 2), max: Double(Int.max / 2), fallback: Double(fallback))
+        return Int(bounded.rounded())
+    }
+
+    // MARK: - Session Percentiles (576-Session Rank)
+
+    public static func sessionPercentiles(snapshot: OptionUniverseSnapshot) -> SessionPercentilesResult {
+        let history = snapshot.crossDayHistory
+        let total = max(1, history.count)
+
+        func computeMetric(current: Double, series: [Double]) -> SessionPercentileMetric {
+            let safeCurrent = finite(current)
+            guard series.isEmpty == false else {
+                return SessionPercentileMetric(value: safeCurrent, percentile: 50.0, highRank: 1, totalSessions: 1)
+            }
+            let validSeries = series.filter { $0.isFinite }
+            let count = max(1, validSeries.count)
+            let strictlyHigher = validSeries.reduce(0) { acc, item in
+                acc + (item > safeCurrent + 1e-9 ? 1 : 0)
+            }
+            let rank = Swift.min(Swift.max(strictlyHigher + 1, 1), count)
+            let pct = clamped((Double(count - strictlyHigher) / Double(count)) * 100.0, min: 0.0, max: 100.0)
+            return SessionPercentileMetric(
+                value: safeCurrent,
+                percentile: pct,
+                highRank: rank,
+                totalSessions: count
+            )
+        }
+
+        return SessionPercentilesResult(
+            totalSessions: total,
+            volume: computeMetric(current: snapshot.totalVolumeTenK, series: history.map(\.totalVolumeTenK)),
+            premium: computeMetric(current: snapshot.totalPremiumBillions, series: history.map(\.premiumBillions)),
+            premiumPerContract: computeMetric(current: snapshot.premiumPerContract, series: history.map(\.premiumPerContract)),
+            cpRatio: computeMetric(current: snapshot.overallCPRatio, series: history.map(\.cpRatio)),
+            stockShare: computeMetric(current: snapshot.stockLane.sharePct, series: history.map(\.stockSharePct))
+        )
+    }
+
+    // MARK: - Cross-Day Analytics
+
+    public static func crossDayWindow(
+        _ history: [CrossDaySessionPoint],
+        range: CrossDayRange
+    ) -> [CrossDaySessionPoint] {
+        guard history.isEmpty == false else { return [] }
+        guard let limit = range.sessionLimit, history.count > limit else {
+            return history
+        }
+        return Array(history.suffix(limit))
+    }
+
+    public static func fiveDayStageSummary(_ history: [CrossDaySessionPoint]) -> FiveDayStageSummary {
+        guard let latest = history.last else {
+            return FiveDayStageSummary(
+                startDateISO: "",
+                endDateISO: "",
+                currentAvgVolTenK: 0,
+                priorAvgVolTenK: 0,
+                volChangePct: 0,
+                currentAvgPremB: 0,
+                priorAvgPremB: 0,
+                premChangePct: 0,
+                currentAvgCP: 1.0,
+                priorAvgCP: 1.0,
+                cpDelta: 0,
+                currentStockSharePct: 50.0,
+                priorStockSharePct: 50.0,
+                stockShareDeltaPt: 0,
+                upSteps: 0,
+                totalSteps: 0,
+                stageHighDateISO: "",
+                stageHighVolTenK: 0,
+                stageLowDateISO: "",
+                stageLowVolTenK: 0,
+                closingRankInStage: 1,
+                verdictEN: "Insufficient sessions",
+                verdictZH: "样本不足"
+            )
+        }
+
+        let currentSlice = Array(history.suffix(5))
+        let priorEnd = max(0, history.count - currentSlice.count)
+        let priorStart = max(0, priorEnd - 5)
+        let priorSlice: [CrossDaySessionPoint] = priorStart < priorEnd
+            ? Array(history[priorStart..<priorEnd])
+            : currentSlice
+
+        let curVol = mean(currentSlice.map(\.totalVolumeTenK))
+        let preVol = mean(priorSlice.map(\.totalVolumeTenK))
+        let volChg = pctChange(from: preVol, to: curVol)
+
+        let curPrem = mean(currentSlice.map(\.premiumBillions))
+        let prePrem = mean(priorSlice.map(\.premiumBillions))
+        let premChg = pctChange(from: prePrem, to: curPrem)
+
+        let curCP = mean(currentSlice.map(\.cpRatio))
+        let preCP = mean(priorSlice.map(\.cpRatio))
+        let cpDelta = finite(curCP - preCP)
+
+        let curStock = mean(currentSlice.map(\.stockSharePct))
+        let preStock = mean(priorSlice.map(\.stockSharePct))
+        let stockDelta = finite(curStock - preStock)
+
+        var upSteps = 0
+        let totalSteps = max(0, currentSlice.count - 1)
+        if currentSlice.count >= 2 {
+            for idx in 1..<currentSlice.count {
+                if currentSlice[idx].totalVolumeTenK >= currentSlice[idx - 1].totalVolumeTenK {
+                    upSteps += 1
+                }
+            }
+        }
+
+        let stageHigh = currentSlice.max { $0.totalVolumeTenK < $1.totalVolumeTenK } ?? latest
+        let stageLow = currentSlice.min { $0.totalVolumeTenK < $1.totalVolumeTenK } ?? latest
+        let higherInStage = currentSlice.filter { $0.totalVolumeTenK > latest.totalVolumeTenK + 1e-9 }.count
+        let closingRank = higherInStage + 1
+
+        let verdictEN: String
+        let verdictZH: String
+        if volChg >= 8.0 && premChg >= 8.0 {
+            verdictEN = "Stage expanding"
+            verdictZH = "阶段放量升温"
+        } else if volChg <= -8.0 && premChg <= -8.0 {
+            verdictEN = "Stage cooling"
+            verdictZH = "阶段缩量降温"
+        } else {
+            verdictEN = "Balanced stage rhythm"
+            verdictZH = "阶段节奏平稳"
+        }
+
+        return FiveDayStageSummary(
+            startDateISO: currentSlice.first?.dateISO ?? latest.dateISO,
+            endDateISO: latest.dateISO,
+            currentAvgVolTenK: curVol,
+            priorAvgVolTenK: preVol,
+            volChangePct: volChg,
+            currentAvgPremB: curPrem,
+            priorAvgPremB: prePrem,
+            premChangePct: premChg,
+            currentAvgCP: curCP,
+            priorAvgCP: preCP,
+            cpDelta: cpDelta,
+            currentStockSharePct: curStock,
+            priorStockSharePct: preStock,
+            stockShareDeltaPt: stockDelta,
+            upSteps: upSteps,
+            totalSteps: totalSteps,
+            stageHighDateISO: stageHigh.dateISO,
+            stageHighVolTenK: finite(stageHigh.totalVolumeTenK),
+            stageLowDateISO: stageLow.dateISO,
+            stageLowVolTenK: finite(stageLow.totalVolumeTenK),
+            closingRankInStage: closingRank,
+            verdictEN: verdictEN,
+            verdictZH: verdictZH
+        )
+    }
+
+    public static func shortMidLongRhythm(_ history: [CrossDaySessionPoint]) -> ShortMidLongRhythm {
+        func band(window: Int, label: String) -> RhythmBandMetric {
+            guard history.isEmpty == false else {
+                return RhythmBandMetric(label: label, volDeltaPct: 0, premDeltaPct: 0, cpDelta: 0)
+            }
+            let current = Array(history.suffix(window))
+            let priorEnd = max(0, history.count - current.count)
+            let priorStart = max(0, priorEnd - window)
+            let prior: [CrossDaySessionPoint] = priorStart < priorEnd
+                ? Array(history[priorStart..<priorEnd])
+                : current
+            let volDelta = pctChange(from: mean(prior.map(\.totalVolumeTenK)), to: mean(current.map(\.totalVolumeTenK)))
+            let premDelta = pctChange(from: mean(prior.map(\.premiumBillions)), to: mean(current.map(\.premiumBillions)))
+            let cpDelta = finite(mean(current.map(\.cpRatio)) - mean(prior.map(\.cpRatio)))
+            return RhythmBandMetric(label: label, volDeltaPct: volDelta, premDeltaPct: premDelta, cpDelta: cpDelta)
+        }
+
+        let b5 = band(window: 5, label: "5D")
+        let b20 = band(window: 20, label: "20D")
+        let b60 = band(window: 60, label: "60D")
+        let composite = finite((b5.volDeltaPct + b20.volDeltaPct + b60.volDeltaPct) / 3.0)
+        return ShortMidLongRhythm(compositeDeltaPct: composite, band5D: b5, band20D: b20, band60D: b60)
+    }
+
+    public static func closingDayConfirmation(_ history: [CrossDaySessionPoint]) -> ClosingDayConfirmation {
+        guard let current = history.last else {
+            return ClosingDayConfirmation(
+                prevDateISO: "",
+                currentDateISO: "",
+                volDeltaPct: 0,
+                premDeltaPct: 0,
+                cpDelta: 0,
+                prevCP: 1.0,
+                currentCP: 1.0,
+                stockShareDeltaPt: 0,
+                prevStockSharePct: 50.0,
+                currentStockSharePct: 50.0,
+                premPerContractDeltaPct: 0,
+                prevPremPerContract: 0,
+                currentPremPerContract: 0,
+                confirmedCount: 0,
+                verdictEN: "No session data",
+                verdictZH: "暂无数据"
+            )
+        }
+        let prev = history.count >= 2 ? history[history.count - 2] : current
+        let volDelta = pctChange(from: prev.totalVolumeTenK, to: current.totalVolumeTenK)
+        let premDelta = pctChange(from: prev.premiumBillions, to: current.premiumBillions)
+        let cpDelta = finite(current.cpRatio - prev.cpRatio)
+        let stockDelta = finite(current.stockSharePct - prev.stockSharePct)
+        let prevPPC = finite(prev.premiumPerContract)
+        let curPPC = finite(current.premiumPerContract)
+        let ppcDelta = pctChange(from: prevPPC, to: curPPC)
+
+        var confirmed = 0
+        if volDelta > 2.0 { confirmed += 1 }
+        if premDelta > 2.0 { confirmed += 1 }
+        if cpDelta > 0.05 { confirmed += 1 }
+        if ppcDelta > 0.0 { confirmed += 1 }
+
+        let verdictEN: String
+        let verdictZH: String
+        if confirmed >= 3 {
+            verdictEN = "Broad closing confirmation"
+            verdictZH = "尾日多维确认升温"
+        } else if confirmed == 2 {
+            verdictEN = "Balanced closing confirmation"
+            verdictZH = "尾日确认平稳"
+        } else {
+            verdictEN = "Selective / cooling close"
+            verdictZH = "尾日信号分化"
+        }
+
+        return ClosingDayConfirmation(
+            prevDateISO: prev.dateISO,
+            currentDateISO: current.dateISO,
+            volDeltaPct: volDelta,
+            premDeltaPct: premDelta,
+            cpDelta: cpDelta,
+            prevCP: finite(prev.cpRatio, fallback: 1.0),
+            currentCP: finite(current.cpRatio, fallback: 1.0),
+            stockShareDeltaPt: stockDelta,
+            prevStockSharePct: finite(prev.stockSharePct),
+            currentStockSharePct: finite(current.stockSharePct),
+            premPerContractDeltaPct: ppcDelta,
+            prevPremPerContract: prevPPC,
+            currentPremPerContract: curPPC,
+            confirmedCount: confirmed,
+            verdictEN: verdictEN,
+            verdictZH: verdictZH
+        )
+    }
+
+    public static func rangePosition20D60D(_ history: [CrossDaySessionPoint]) -> RangePositionSummary {
+        guard let latest = history.last else {
+            return RangePositionSummary(
+                rankIn20D: 1,
+                count20D: 0,
+                position20DPct: 0,
+                rankIn60D: 1,
+                count60D: 0,
+                position60DPct: 0,
+                high20DDateISO: "",
+                high20DVolTenK: 0,
+                low20DDateISO: "",
+                low20DVolTenK: 0
+            )
+        }
+
+        func rangePos(in slice: [CrossDaySessionPoint]) -> (rank: Int, pct: Double) {
+            guard slice.isEmpty == false else { return (1, 0.0) }
+            let cur = finite(latest.totalVolumeTenK)
+            let higher = slice.filter { $0.totalVolumeTenK > cur + 1e-9 }.count
+            let rank = higher + 1
+            let vols = slice.map(\.totalVolumeTenK).filter { $0.isFinite }
+            let hi = vols.max() ?? cur
+            let lo = vols.min() ?? cur
+            let span = hi - lo
+            let pct = span > 1e-6 ? clamped(((cur - lo) / span) * 100.0, min: 0.0, max: 100.0) : 100.0
+            return (rank, pct)
+        }
+
+        let s20 = Array(history.suffix(20))
+        let s60 = Array(history.suffix(60))
+        let pos20 = rangePos(in: s20)
+        let pos60 = rangePos(in: s60)
+
+        let hi20 = s20.max { $0.totalVolumeTenK < $1.totalVolumeTenK } ?? latest
+        let lo20 = s20.min { $0.totalVolumeTenK < $1.totalVolumeTenK } ?? latest
+
+        return RangePositionSummary(
+            rankIn20D: pos20.rank,
+            count20D: s20.count,
+            position20DPct: pos20.pct,
+            rankIn60D: pos60.rank,
+            count60D: s60.count,
+            position60DPct: pos60.pct,
+            high20DDateISO: hi20.dateISO,
+            high20DVolTenK: finite(hi20.totalVolumeTenK),
+            low20DDateISO: lo20.dateISO,
+            low20DVolTenK: finite(lo20.totalVolumeTenK)
+        )
+    }
+
+    // MARK: - Intraday Risk Radar
+
+    public static func intradayRiskRadar(
+        buckets: [IntradayBucketMetric],
+        top15: [DailyOptionTickerRow]
+    ) -> IntradayRiskRadarResult {
+        let totalBucketVol = buckets.reduce(0.0) { $0 + max(0.0, finite($1.volumeTenK)) }
+
+        let peakShock = buckets.max { finite($0.deltaVs20DPct) < finite($1.deltaVs20DPct) }
+        let peakVol = buckets.max { finite($0.volumeTenK) < finite($1.volumeTenK) }
+        let defensiveCP = buckets.min { finite($0.cpRatio, fallback: 99) < finite($1.cpRatio, fallback: 99) }
+        let callChase = buckets.max { finite($0.cpRatio) < finite($1.cpRatio) }
+
+        let sortedByVol = buckets.sorted { finite($0.volumeTenK) > finite($1.volumeTenK) }
+        let top3Buckets = Array(sortedByVol.prefix(3))
+        let top3BucketVol = top3Buckets.reduce(0.0) { $0 + max(0.0, finite($1.volumeTenK)) }
+        let top3BucketConc = totalBucketVol > 1e-6 ? clamped((top3BucketVol / totalBucketVol) * 100.0, min: 0.0, max: 100.0) : 0.0
+
+        let sortedTop15 = top15.sorted { $0.intradayTotalTenK > $1.intradayTotalTenK }
+        let top15Sum = sortedTop15.reduce(0.0) { $0 + max(0.0, finite($1.intradayTotalTenK)) }
+        let top3SymList = Array(sortedTop15.prefix(3))
+        let top3SymSum = top3SymList.reduce(0.0) { $0 + max(0.0, finite($1.intradayTotalTenK)) }
+        let top3SymConc = top15Sum > 1e-6 ? clamped((top3SymSum / top15Sum) * 100.0, min: 0.0, max: 100.0) : 0.0
+
+        let hotCount = buckets.filter { $0.isHot }.count
+        let coolCount = buckets.filter { $0.isCool }.count
+
+        func segmentMetrics(indices: [Int]) -> (sharePct: Double, vs20DPct: Double) {
+            var volSum = 0.0
+            var avgSum = 0.0
+            for idx in indices where idx >= 0 && idx < buckets.count {
+                volSum += max(0.0, finite(buckets[idx].volumeTenK))
+                avgSum += max(0.0, finite(buckets[idx].avg20DVolumeTenK))
+            }
+            let share = totalBucketVol > 1e-6 ? clamped((volSum / totalBucketVol) * 100.0, min: 0.0, max: 100.0) : 0.0
+            let vs20 = pctChange(from: avgSum, to: volSum)
+            return (share, vs20)
+        }
+
+        // Open = 09:30 + 10:00 (0, 1); Midday = 12:00 + 12:30 + 13:00 (5, 6, 7); Close = 15:00 + 15:30 (11, 12)
+        let openSeg = segmentMetrics(indices: [0, 1])
+        let midSeg = segmentMetrics(indices: [5, 6, 7])
+        let closeSeg = segmentMetrics(indices: [11, 12])
+
+        let openLeader = top15.max { $0.openHourSharePct < $1.openHourSharePct }
+        let midLeader = top15.max { $0.middaySharePct < $1.middaySharePct }
+        let closeLiftLeader = top15.max {
+            ($0.closeHourSharePct - $0.openHourSharePct) < ($1.closeHourSharePct - $1.openHourSharePct)
+        }
+        let closeLiftPt = closeLiftLeader.map { finite($0.closeHourSharePct - $0.openHourSharePct) } ?? 0.0
+
+        // Composite 0...100 Intraday Risk Radar Score:
+        // Shock component + Hot breadth + CP divergence + Top-3 concentration
+        let shockDelta = max(0.0, finite(peakShock?.deltaVs20DPct ?? 0.0))
+        let shockComponent = min(35.0, shockDelta * 0.42)
+        let breadthComponent = buckets.isEmpty ? 0.0 : (Double(hotCount) / Double(buckets.count)) * 22.0
+        let cpSpread = max(0.0, finite((callChase?.cpRatio ?? 1.0) - (defensiveCP?.cpRatio ?? 1.0)))
+        let cpComponent = min(18.0, cpSpread * 24.0)
+        let concComponent = min(25.0, top3BucketConc * 0.39)
+        let rawScore = shockComponent + breadthComponent + cpComponent + concComponent
+        let riskScore = min(100, max(0, safeInt(rawScore)))
+
+        let peakShockVol = max(0.0, finite(peakShock?.volumeTenK ?? 0.0))
+        let peakShockShare = totalBucketVol > 1e-6 ? clamped((peakShockVol / totalBucketVol) * 100.0, min: 0.0, max: 100.0) : 0.0
+
+        return IntradayRiskRadarResult(
+            riskScore: riskScore,
+            peakShockSlot: peakShock?.slot ?? "12:30",
+            peakShockDeltaPct: finite(peakShock?.deltaVs20DPct ?? 0.0),
+            peakShockVolumeTenK: peakShockVol,
+            peakShockSharePct: peakShockShare,
+            peakVolumeSlot: peakVol?.slot ?? "09:30",
+            peakVolumeTenK: max(0.0, finite(peakVol?.volumeTenK ?? 0.0)),
+            defensiveCPSlot: defensiveCP?.slot ?? "12:30",
+            defensiveCPRatio: finite(defensiveCP?.cpRatio ?? 1.0, fallback: 1.0),
+            callChaseSlot: callChase?.slot ?? "11:00",
+            callChaseCPRatio: finite(callChase?.cpRatio ?? 1.0, fallback: 1.0),
+            top3BucketConcentrationPct: top3BucketConc,
+            top3BucketSlots: top3Buckets.map(\.slot),
+            top3SymbolConcentrationPct: top3SymConc,
+            top3Symbols: top3SymList.map(\.symbol),
+            hotBucketCount: hotCount,
+            coolBucketCount: coolCount,
+            openHourPct: openSeg.sharePct,
+            middayPct: midSeg.sharePct,
+            closeHourPct: closeSeg.sharePct,
+            openVs20DPct: openSeg.vs20DPct,
+            middayVs20DPct: midSeg.vs20DPct,
+            closeVs20DPct: closeSeg.vs20DPct,
+            openingLeadSymbol: openLeader?.symbol ?? "TSLA",
+            openingLeadPct: finite(openLeader?.openHourSharePct ?? 0.0),
+            middayHoldSymbol: midLeader?.symbol ?? "VIX",
+            middayHoldPct: finite(midLeader?.middaySharePct ?? 0.0),
+            closingLiftSymbol: closeLiftLeader?.symbol ?? "ANT",
+            closingLiftPt: closeLiftPt
+        )
+    }
+
+    // MARK: - Rotation Analytics
+
+    public static func rotationAnalytics(rows: [DailyOptionTickerRow]) -> RotationAnalyticsResult {
+        let total = rows.count
+        var bothWarming: [DailyOptionTickerRow] = []
+        var premiumFirst: [DailyOptionTickerRow] = []
+        var volumeFirst: [DailyOptionTickerRow] = []
+        var bothCooling: [DailyOptionTickerRow] = []
+
+        for row in rows {
+            switch row.quadrant {
+            case .bothWarming: bothWarming.append(row)
+            case .premiumFirst: premiumFirst.append(row)
+            case .volumeFirst: volumeFirst.append(row)
+            case .bothCooling: bothCooling.append(row)
+            }
+        }
+
+        bothWarming.sort { finite($0.volDelta20DPct) > finite($1.volDelta20DPct) }
+        premiumFirst.sort { finite($0.premDelta20DPct) > finite($1.premDelta20DPct) }
+        volumeFirst.sort { finite($0.volDelta20DPct) > finite($1.volDelta20DPct) }
+        bothCooling.sort { finite($0.volDelta20DPct) < finite($1.volDelta20DPct) }
+
+        let warmCount = bothWarming.count + volumeFirst.count
+        let coolCount = premiumFirst.count + bothCooling.count
+        let netBreadth = warmCount - coolCount
+        let breadthPct = total > 0 ? clamped((Double(warmCount) / Double(total)) * 100.0, min: 0.0, max: 100.0) : 0.0
+        let confirmRate = warmCount > 0 ? clamped((Double(bothWarming.count) / Double(warmCount)) * 100.0, min: 0.0, max: 100.0) : 0.0
+        let sameDir = bothWarming.count + bothCooling.count
+
+        // Acceleration spread = premDelta20DPct - volDelta20DPct
+        let premLead = rows.max {
+            finite($0.premDelta20DPct - $0.volDelta20DPct) < finite($1.premDelta20DPct - $1.volDelta20DPct)
+        }
+        let volLead = rows.min {
+            finite($0.premDelta20DPct - $0.volDelta20DPct) < finite($1.premDelta20DPct - $1.volDelta20DPct)
+        }
+        let premSpread = premLead.map { finite($0.premDelta20DPct - $0.volDelta20DPct) } ?? 0.0
+        let volSpread = volLead.map { finite($0.premDelta20DPct - $0.volDelta20DPct) } ?? 0.0
+
+        let premFastCount = rows.filter { finite($0.premDelta20DPct - $0.volDelta20DPct) >= 20.0 }.count
+        let volFastCount = rows.filter { finite($0.premDelta20DPct - $0.volDelta20DPct) <= -20.0 }.count
+
+        let callLead = rows.max { finite($0.cpRatio) < finite($1.cpRatio) }
+        let putDefenseLead = rows.min { finite($0.cpRatio, fallback: 999) < finite($1.cpRatio, fallback: 999) }
+
+        let warmingRanked = rows
+            .filter { $0.isWarming }
+            .sorted { finite($0.volDelta20DPct) > finite($1.volDelta20DPct) }
+        let coolingRanked = rows
+            .filter { $0.isWarming == false }
+            .sorted { finite($0.volDelta20DPct) < finite($1.volDelta20DPct) }
+
+        return RotationAnalyticsResult(
+            totalCount: total,
+            warmCount: warmCount,
+            coolCount: coolCount,
+            netBreadth: netBreadth,
+            breadthPct: breadthPct,
+            bothWarming: bothWarming,
+            premiumFirst: premiumFirst,
+            volumeFirst: volumeFirst,
+            bothCooling: bothCooling,
+            capitalConfirmationRatePct: confirmRate,
+            sameDirectionCount: sameDir,
+            premiumFastCount: premFastCount,
+            volumeFastCount: volFastCount,
+            premiumAccelerationLeader: premLead,
+            premiumAccelerationSpreadPt: premSpread,
+            volumeAccelerationLeader: volLead,
+            volumeAccelerationSpreadPt: volSpread,
+            callLead: callLead,
+            putDefenseLead: putDefenseLead,
+            warmingRanked: warmingRanked,
+            coolingRanked: coolingRanked
+        )
+    }
+
+    // MARK: - Flow Filtering & Row Sorting
+
+    public static func filterFlow(
+        _ entries: [OptionFlowEntry],
+        includeSymbols: Set<String> = [],
+        excludeSymbols: Set<String> = [],
+        minPremiumM: Double = 0.0,
+        expiry: ExpiryBucket? = nil,
+        strategyTag: OptionStrategyTag? = nil,
+        orderType: FlowOrderType? = nil,
+        bias: FlowBiasFilter = .all,
+        searchQuery: String = ""
+    ) -> [OptionFlowEntry] {
+        let normalizedInclude = Set(
+            includeSymbols
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }
+                .filter { $0.isEmpty == false }
+        )
+        let normalizedExclude = Set(
+            excludeSymbols
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }
+                .filter { $0.isEmpty == false }
+        )
+        let safeMinPrem = max(0.0, finite(minPremiumM))
+        let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+
+        return entries.filter { entry in
+            let sym = entry.symbol.uppercased()
+            if normalizedInclude.isEmpty == false, normalizedInclude.contains(sym) == false {
+                return false
+            }
+            if normalizedExclude.contains(sym) {
+                return false
+            }
+            if finite(entry.premiumMillions) < safeMinPrem {
+                return false
+            }
+            if let expiry, entry.expiryBucket != expiry {
+                return false
+            }
+            if let strategyTag, entry.strategyTag != strategyTag {
+                return false
+            }
+            if let orderType, entry.orderType != orderType {
+                return false
+            }
+            switch bias {
+            case .all: break
+            case .bullish: if entry.isBullish == false { return false }
+            case .bearish: if entry.isBullish { return false }
+            }
+            if trimmedQuery.isEmpty == false {
+                let hay = "\(sym) \(entry.strategyText.uppercased()) \(entry.contractTicker.uppercased()) \(entry.strategyTag.titleEN.uppercased()) \(entry.orderType.titleEN.uppercased())"
+                if hay.contains(trimmedQuery) == false {
+                    return false
+                }
+            }
+            return true
+        }
+    }
+
+    public static func sortRows(
+        _ rows: [DailyOptionTickerRow],
+        by key: ReportSortKey,
+        ascending: Bool = false
+    ) -> [DailyOptionTickerRow] {
+        rows.sorted { lhs, rhs in
+            let lv: Double
+            let rv: Double
+            switch key {
+            case .rank:
+                // Rank #1 is smallest integer; default (ascending == false) places #1 first.
+                if lhs.rank != rhs.rank {
+                    return ascending ? (lhs.rank > rhs.rank) : (lhs.rank < rhs.rank)
+                }
+                return lhs.symbol < rhs.symbol
+            case .volume:
+                lv = finite(lhs.volumeTenK)
+                rv = finite(rhs.volumeTenK)
+            case .premium:
+                lv = finite(lhs.premiumMillions)
+                rv = finite(rhs.premiumMillions)
+            case .cpRatio:
+                lv = finite(lhs.cpRatio)
+                rv = finite(rhs.cpRatio)
+            case .leapCPRatio:
+                lv = finite(lhs.leapCPRatio)
+                rv = finite(rhs.leapCPRatio)
+            case .avgLotSize:
+                lv = Double(lhs.avgLotSize)
+                rv = Double(rhs.avgLotSize)
+            case .volDelta20D:
+                lv = finite(lhs.volDelta20DPct)
+                rv = finite(rhs.volDelta20DPct)
+            case .premDelta20D:
+                lv = finite(lhs.premDelta20DPct)
+                rv = finite(rhs.premDelta20DPct)
+            }
+            if lv != rv {
+                return ascending ? (lv < rv) : (lv > rv)
+            }
+            return lhs.symbol < rhs.symbol
+        }
+    }
+
+    // MARK: - Black-Scholes Pricing & Strategy Payoff Lab
+
+    public static func blackScholesPriceAndGreeks(
+        spot: Double,
+        strike: Double,
+        timeYears: Double,
+        rate: Double = 0.0425,
+        iv: Double,
+        isCall: Bool
+    ) -> BlackScholesResult {
+        let s = max(1e-4, finite(spot, fallback: 100.0))
+        let k = max(1e-4, finite(strike, fallback: s))
+        let t = max(0.0, finite(timeYears, fallback: 0.0))
+        let r = clamped(rate, min: -0.10, max: 0.50, fallback: 0.0425)
+        let sigma = clamped(iv, min: 0.005, max: 5.0, fallback: 0.30)
+
+        let intrinsic = isCall ? max(0.0, s - k) : max(0.0, k - s)
+
+        // At or near expiration: return exact intrinsic & step delta
+        if t <= 1e-6 {
+            let stepDelta: Double
+            if isCall {
+                stepDelta = s > k ? 1.0 : (s < k ? 0.0 : 0.5)
+            } else {
+                stepDelta = s < k ? -1.0 : (s > k ? 0.0 : -0.5)
+            }
+            return BlackScholesResult(
+                price: intrinsic,
+                delta: stepDelta,
+                gamma: 0.0,
+                thetaDaily: 0.0,
+                vegaPer1PctIV: 0.0,
+                intrinsicValue: intrinsic,
+                timeValue: 0.0
+            )
+        }
+
+        let sqrtT = sqrt(t)
+        let sigmaSqrtT = sigma * sqrtT
+        let d1 = (log(s / k) + (r + 0.5 * sigma * sigma) * t) / sigmaSqrtT
+        let d2 = d1 - sigmaSqrtT
+        let discount = exp(-r * t)
+
+        let nd1 = normalCDF(d1)
+        let nd2 = normalCDF(d2)
+        let pdfD1 = normalPDF(d1)
+
+        let price: Double
+        let delta: Double
+        let thetaAnnual: Double
+
+        if isCall {
+            price = max(intrinsic, s * nd1 - k * discount * nd2)
+            delta = nd1
+            thetaAnnual = -(s * pdfD1 * sigma) / (2.0 * sqrtT) - r * k * discount * nd2
+        } else {
+            let nMinusD1 = normalCDF(-d1)
+            let nMinusD2 = normalCDF(-d2)
+            price = max(intrinsic, k * discount * nMinusD2 - s * nMinusD1)
+            delta = nd1 - 1.0
+            thetaAnnual = -(s * pdfD1 * sigma) / (2.0 * sqrtT) + r * k * discount * nMinusD2
+        }
+
+        let gamma = finite(pdfD1 / (s * sigmaSqrtT))
+        let thetaDaily = finite(thetaAnnual / 365.0)
+        let vegaPer1Pct = finite((s * pdfD1 * sqrtT) / 100.0)
+        let safePrice = finite(price, fallback: intrinsic)
+        let timeVal = max(0.0, safePrice - intrinsic)
+
+        return BlackScholesResult(
+            price: safePrice,
+            delta: clamped(delta, min: -1.0, max: 1.0),
+            gamma: max(0.0, gamma),
+            thetaDaily: thetaDaily,
+            vegaPer1PctIV: max(0.0, vegaPer1Pct),
+            intrinsicValue: intrinsic,
+            timeValue: timeVal
+        )
+    }
+
+    public static func payoffCurve(
+        legs: [OptionPayoffLeg],
+        spot: Double,
+        steps: Int = 81,
+        rate: Double = 0.0425
+    ) -> PayoffCurveResult {
+        let safeSpot = max(0.5, finite(spot, fallback: 100.0))
+        let count = max(11, min(201, steps))
+        guard legs.isEmpty == false else {
+            return PayoffCurveResult(
+                points: [],
+                breakEvens: [],
+                maxProfit: 0,
+                maxLoss: 0,
+                netDebitOrCredit: 0,
+                netDelta: 0,
+                netGamma: 0,
+                netThetaDaily: 0,
+                netVega: 0,
+                isMaxProfitUnlimited: false,
+                isMaxLossUnlimited: false
+            )
+        }
+
+        let strikes = legs.map { max(0.5, finite($0.strike, fallback: safeSpot)) }
+        let minStrike = strikes.min() ?? safeSpot
+        let maxStrike = strikes.max() ?? safeSpot
+        let lowerBound = max(0.25, min(safeSpot * 0.72, minStrike * 0.80))
+        let upperBound = max(safeSpot * 1.28, maxStrike * 1.20)
+        let span = max(1.0, upperBound - lowerBound)
+
+        var points: [PayoffCurvePoint] = []
+        points.reserveCapacity(count)
+
+        var netDebit = 0.0
+        var netDelta = 0.0
+        var netGamma = 0.0
+        var netTheta = 0.0
+        var netVega = 0.0
+        var netCallTailSlope = 0.0
+
+        for leg in legs {
+            let qty = Double(max(1, leg.contracts)) * 100.0
+            let sign: Double = leg.isLong ? 1.0 : -1.0
+            let prem = max(0.0, finite(leg.premium))
+            netDebit += sign * prem * qty
+            if leg.isCall {
+                netCallTailSlope += sign * qty
+            }
+            let bsAtSpot = blackScholesPriceAndGreeks(
+                spot: safeSpot,
+                strike: leg.strike,
+                timeYears: max(0.0, finite(leg.dteDays)) / 365.0,
+                rate: rate,
+                iv: leg.impliedVol,
+                isCall: leg.isCall
+            )
+            netDelta += sign * bsAtSpot.delta * qty
+            netGamma += sign * bsAtSpot.gamma * qty
+            netTheta += sign * bsAtSpot.thetaDaily * qty
+            netVega += sign * bsAtSpot.vegaPer1PctIV * qty
+        }
+
+        for idx in 0..<count {
+            let frac = Double(idx) / Double(count - 1)
+            let px = lowerBound + frac * span
+            var expPnL = 0.0
+            var curPnL = 0.0
+
+            for leg in legs {
+                let qty = Double(max(1, leg.contracts)) * 100.0
+                let sign: Double = leg.isLong ? 1.0 : -1.0
+                let k = max(0.25, finite(leg.strike, fallback: safeSpot))
+                let prem = max(0.0, finite(leg.premium))
+                let intrinsic = leg.isCall ? max(0.0, px - k) : max(0.0, k - px)
+                expPnL += sign * (intrinsic - prem) * qty
+
+                let bs = blackScholesPriceAndGreeks(
+                    spot: px,
+                    strike: k,
+                    timeYears: max(0.0, finite(leg.dteDays)) / 365.0,
+                    rate: rate,
+                    iv: leg.impliedVol,
+                    isCall: leg.isCall
+                )
+                curPnL += sign * (bs.price - prem) * qty
+            }
+
+            points.append(
+                PayoffCurvePoint(
+                    underlyingPrice: finite(px),
+                    expirationPnL: finite(expPnL),
+                    currentPnL: finite(curPnL)
+                )
+            )
+        }
+
+        // Detect zero-crossing breakeven prices by linear interpolation
+        var breakEvens: [Double] = []
+        if points.count >= 2 {
+            for idx in 1..<points.count {
+                let p0 = points[idx - 1]
+                let p1 = points[idx]
+                let y0 = p0.expirationPnL
+                let y1 = p1.expirationPnL
+                if abs(y0) < 1e-4 {
+                    breakEvens.append(p0.underlyingPrice)
+                } else if (y0 < 0 && y1 > 0) || (y0 > 0 && y1 < 0) {
+                    let denom = y1 - y0
+                    if abs(denom) > 1e-9 {
+                        let t = -y0 / denom
+                        let cross = p0.underlyingPrice + t * (p1.underlyingPrice - p0.underlyingPrice)
+                        if cross.isFinite {
+                            breakEvens.append(cross)
+                        }
+                    }
+                }
+            }
+        }
+        // Deduplicate closely spaced breakevens
+        var uniqueBE: [Double] = []
+        for be in breakEvens.sorted() {
+            if let last = uniqueBE.last, abs(be - last) < 0.05 { continue }
+            uniqueBE.append(be)
+        }
+
+        let maxProfit = points.map(\.expirationPnL).max() ?? 0.0
+        let maxLoss = points.map(\.expirationPnL).min() ?? 0.0
+
+        return PayoffCurveResult(
+            points: points,
+            breakEvens: uniqueBE,
+            maxProfit: finite(maxProfit),
+            maxLoss: finite(maxLoss),
+            netDebitOrCredit: finite(netDebit),
+            netDelta: finite(netDelta),
+            netGamma: finite(netGamma),
+            netThetaDaily: finite(netTheta),
+            netVega: finite(netVega),
+            isMaxProfitUnlimited: netCallTailSlope > 1e-6,
+            isMaxLossUnlimited: netCallTailSlope < -1e-6
+        )
+    }
+
+    // MARK: - Safe Formatters
+
+    public static func safeFormatVolumeTenK(_ value: Double, isChinese: Bool = false) -> String {
+        let safe = max(0.0, finite(value))
+        let formatted = formatNumberWithCommas(safe, decimals: 1)
+        return isChinese ? "\(formatted)万" : "\(formatted) x10k"
+    }
+
+    public static func safeFormatPremium(millions: Double) -> String {
+        let safe = finite(millions)
+        let absVal = abs(safe)
+        let sign = safe < 0 ? "-" : ""
+        if absVal >= 1000.0 {
+            return String(format: "%@$%.1fB", sign, absVal / 1000.0)
+        }
+        if absVal >= 1.0 {
+            return String(format: "%@$%.1fM", sign, absVal)
+        }
+        return String(format: "%@$%.0fK", sign, absVal * 1000.0)
+    }
+
+    public static func safeFormatPremium(billions: Double) -> String {
+        safeFormatPremium(millions: finite(billions) * 1000.0)
+    }
+
+    public static func safeFormatPct(
+        _ value: Double,
+        decimals: Int = 1,
+        showPlus: Bool = true
+    ) -> String {
+        let safe = finite(value)
+        let places = min(max(decimals, 0), 4)
+        let prefix = (showPlus && safe > 0.0) ? "+" : ""
+        let absFormatted = formatNumberWithCommas(abs(safe), decimals: places)
+        let sign = safe < 0.0 ? "-" : prefix
+        return "\(sign)\(absFormatted)%"
+    }
+
+    public static func safeFormatCP(_ value: Double) -> String {
+        let safe = max(0.0, finite(value))
+        return String(format: "%.2f", safe)
+    }
+
+    public static func safeFormatCurrency(_ value: Double, decimals: Int = 2) -> String {
+        let safe = finite(value)
+        let places = min(max(decimals, 0), 4)
+        let sign = safe < 0.0 ? "-" : ""
+        return "\(sign)$\(formatNumberWithCommas(abs(safe), decimals: places))"
+    }
+
+    // MARK: - Private Math Helpers
+
+    private static func mean(_ values: [Double]) -> Double {
+        let valid = values.filter { $0.isFinite }
+        guard valid.isEmpty == false else { return 0.0 }
+        return valid.reduce(0.0, +) / Double(valid.count)
+    }
+
+    private static func pctChange(from prior: Double, to current: Double) -> Double {
+        let safePrior = finite(prior)
+        let safeCurrent = finite(current)
+        guard abs(safePrior) > 1e-6 else { return 0.0 }
+        return finite(((safeCurrent - safePrior) / abs(safePrior)) * 100.0)
+    }
+
+    private static func normalPDF(_ x: Double) -> Double {
+        guard x.isFinite else { return 0.0 }
+        let invSqrt2Pi = 0.3989422804014327
+        return invSqrt2Pi * exp(-0.5 * x * x)
+    }
+
+    /// Abramowitz & Stegun formula 7.1.26 approximation (error < 7.5e-8).
+    private static func normalCDF(_ x: Double) -> Double {
+        guard x.isFinite else { return x.sign == .minus ? 0.0 : 1.0 }
+        let z = abs(x) / sqrt(2.0)
+        let t = 1.0 / (1.0 + 0.3275911 * z)
+        let poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))))
+        let erfApprox = 1.0 - poly * exp(-z * z)
+        let result = x >= 0.0 ? 0.5 * (1.0 + erfApprox) : 0.5 * (1.0 - erfApprox)
+        return clamped(result, min: 0.0, max: 1.0)
+    }
+
+    private static func formatNumberWithCommas(_ value: Double, decimals: Int) -> String {
+        let safe = finite(value)
+        let raw = String(format: "%.\(decimals)f", safe)
+        let parts = raw.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+        let intPart = String(parts.first ?? "0")
+        let fracPart = parts.count > 1 ? String(parts[1]) : nil
+
+        let negative = intPart.hasPrefix("-")
+        let digits = negative ? String(intPart.dropFirst()) : intPart
+        var grouped = ""
+        grouped.reserveCapacity(digits.count + digits.count / 3)
+        for (idx, ch) in digits.reversed().enumerated() {
+            if idx > 0 && idx % 3 == 0 {
+                grouped.append(",")
+            }
+            grouped.append(ch)
+        }
+        let intGrouped = (negative ? "-" : "") + String(grouped.reversed())
+        if let fracPart, decimals > 0 {
+            return "\(intGrouped).\(fracPart)"
+        }
+        return intGrouped
+    }
+}

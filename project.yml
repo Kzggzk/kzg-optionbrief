@@ -1,0 +1,150 @@
+name: OptionBrief
+options:
+  bundleIdPrefix: com.kzg
+  deploymentTarget:
+    iOS: "17.0"
+  xcodeVersion: "16.0"
+  developmentLanguage: en
+  knownRegions:
+    - en
+    - zh-Hans
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    DEVELOPMENT_TEAM: M28HS2882B
+    MARKETING_VERSION: "1.00"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_STRICT_CONCURRENCY: complete
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    GENERATE_INFOPLIST_FILE: NO
+    CODE_SIGN_STYLE: Automatic
+    SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+    # Provisioning profile defaults matching KZG CI naming; override via CLI/xcconfig in CI
+    APP_PROVISIONING_PROFILE_SPECIFIER: "OptionBrief AppStore"
+    WIDGET_PROVISIONING_PROFILE_SPECIFIER: "OptionBrief Widget AppStore"
+    # App Group identifier documented for zero-IPC-storm single-write widget sync once provisioned
+    OPTIONBRIEF_APP_GROUP_ID: "group.com.kzg.optionbrief"
+
+targets:
+  OptionBrief:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Shared
+      - path: Sources
+      - path: Resources/Assets.xcassets
+      - path: Resources/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kzg.optionbrief
+        PRODUCT_NAME: OptionBrief
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        INFOPLIST_FILE: Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Resources/OptionBrief.entitlements
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+      configs:
+        Debug:
+          CODE_SIGN_STYLE: Automatic
+        Release:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: "Apple Distribution"
+          PROVISIONING_PROFILE_SPECIFIER: "$(APP_PROVISIONING_PROFILE_SPECIFIER)"
+    dependencies:
+      - target: OptionBriefWidget
+        embed: true
+        codeSign: true
+
+  OptionBriefWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Shared
+      - path: Widget
+        excludes:
+          - Info.plist
+          - PrivacyInfo.xcprivacy
+          - OptionBriefWidget.entitlements
+      - path: Resources/Assets.xcassets
+      - path: Widget/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kzg.optionbrief.widget
+        PRODUCT_NAME: OptionBriefWidget
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        INFOPLIST_FILE: Widget/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Widget/OptionBriefWidget.entitlements
+        SKIP_INSTALL: YES
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+          - "@executable_path/../../Frameworks"
+      configs:
+        Debug:
+          CODE_SIGN_STYLE: Automatic
+        Release:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: "Apple Distribution"
+          PROVISIONING_PROFILE_SPECIFIER: "$(WIDGET_PROVISIONING_PROFILE_SPECIFIER)"
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+
+  OptionBriefTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Tests/OptionBriefTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kzg.optionbrief.tests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_STYLE: Automatic
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/OptionBrief.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/OptionBrief"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+    dependencies:
+      - target: OptionBrief
+
+  OptionBriefUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Tests/OptionBriefUITests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kzg.optionbrief.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_STYLE: Automatic
+        TEST_TARGET_NAME: OptionBrief
+    dependencies:
+      - target: OptionBrief
+
+schemes:
+  OptionBrief:
+    build:
+      targets:
+        OptionBrief: all
+        OptionBriefWidget: all
+        OptionBriefTests: [test]
+        OptionBriefUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - OptionBriefTests
+        - OptionBriefUITests
+    archive:
+      config: Release

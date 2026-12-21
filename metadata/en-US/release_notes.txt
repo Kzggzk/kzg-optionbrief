@@ -1,0 +1,9 @@
+OptionBrief 1.00 — Inaugural Release (KZG Option House):
+
+Welcome to OptionBrief, an editorial US options microstructure and daily brief workstation for iPhone and iPad Pro.
+
+• Six Complete Analytical Lenses: Explore Overview & Session Tape, Daily Sheet Report (Index Top 3, ETF Top 10, Single-Stock Top 25), Flow Tape & 15-Strategy Filter Matrix, 576-Session Cross-Day Trends, 13-Slot Intraday Heatmap & Risk Radar, and 4-Quadrant Symbol Rotation.
+• Symbol Workbench & Payoff Lab: Open any ticker for 60-day sparklines, intraday cadence breakdowns, Black-Scholes Greeks & multi-leg payoff modeling, 1v1 Symbol Duel, custom watchlist desks, private local notes, and local threshold rules.
+• iPad Pro Dual-Pane & Monograph Exports: Adaptive widescreen workspace for iPad Pro plus archival PNG Daily Sheet and multi-page vector PDF exports in English and Simplified Chinese.
+• Home & Lock Screen Widgets: Native WidgetKit snapshots across Small, Medium, Large, and Lock Screen families with deep-link navigation.
+• Offline-First with Optional Live Massive.com Chains: Full 576-session historical baseline works immediately offline without sign-in; optionally add a Keychain-secured Massive.com API key for real-time option chain snapshots and Greeks.
