@@ -412,28 +412,46 @@ public struct RotationView: View {
         accent: EditorialAccentBarStyle,
         valueColor: Color
     ) -> some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(eyebrow.uppercased())
                     .font(OptionTypography.eyebrow)
                     .foregroundStyle(palette.inkMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+
+                Spacer(minLength: 4)
+
+                if trailingHint.isEmpty == false {
+                    Text(trailingHint)
+                        .font(OptionTypography.monoMicro)
+                        .monospacedDigit()
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(palette.surfaceElevated)
+                        )
+                }
+            }
+
+            HStack(alignment: .center, spacing: 6) {
                 Text(value)
                     .font(OptionTypography.kpiCompact)
                     .monospacedDigit()
                     .foregroundStyle(valueColor)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .minimumScaleFactor(0.76)
+
+                Spacer(minLength: 4)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(palette.inkMuted)
             }
-            Spacer(minLength: 6)
-            if trailingHint.isEmpty == false {
-                Text(trailingHint)
-                    .font(OptionTypography.monoTable)
-                    .monospacedDigit()
-                    .foregroundStyle(palette.inkSecondary)
-            }
-            Image(systemName: "chevron.right")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(palette.inkMuted)
         }
         .frame(minHeight: OptionTheme.minHitTarget)
         .editorialCard(accent: accent, padding: 11)
@@ -1634,13 +1652,6 @@ private struct RotationScatterCanvas: View {
                     selectedSymbol: localSelected,
                     palette: localPalette
                 )
-                if localShowCentroids {
-                    Self.drawLaneCentroids(
-                        context: &context,
-                        centroids: localCentroids,
-                        palette: localPalette
-                    )
-                }
                 Self.drawRepelledLabels(
                     context: &context,
                     points: localPoints,
@@ -1648,6 +1659,13 @@ private struct RotationScatterCanvas: View {
                     selectedSymbol: localSelected,
                     palette: localPalette
                 )
+                if localShowCentroids {
+                    Self.drawLaneCentroids(
+                        context: &context,
+                        centroids: localCentroids,
+                        palette: localPalette
+                    )
+                }
             }
             .contentShape(Rectangle())
             .gesture(
@@ -1757,28 +1775,12 @@ private struct RotationScatterCanvas: View {
         let maxLogPrem = rows.map { log1p(max(0.0, OptionAnalyticsEngine.finite($0.premiumMillions))) }.max() ?? 1.0
         let safeMaxLog = max(1.0, maxLogPrem)
 
-        let prioritySymbols: Set<String> = {
-            var set = Set<String>()
-            set.insert(focusedSymbol.uppercased())
-            if let sel = selectedSymbol { set.insert(sel.uppercased()) }
-            for row in rows.sorted(by: {
-                abs($0.volDelta20DPct) + abs($0.premDelta20DPct) * 0.25 > abs($1.volDelta20DPct) + abs($1.premDelta20DPct) * 0.25
-            }).prefix(12) {
-                set.insert(row.symbol.uppercased())
-            }
-            for row in rows.sorted(by: { $0.premiumMillions > $1.premiumMillions }).prefix(6) {
-                set.insert(row.symbol.uppercased())
-            }
-            return set
-        }()
-
         let minBoundX: CGFloat = padL - 10.0
         let maxBoundX: CGFloat = size.width - padR + 10.0
         let minBoundY: CGFloat = padT - 10.0
         let maxBoundY: CGFloat = size.height - padB + 10.0
 
         var radiusBySymbol: [String: CGFloat] = [:]
-        var inBoundsCount = 0
         var preliminaryPoints: [PlottedPoint] = []
         preliminaryPoints.reserveCapacity(rows.count)
 
@@ -1786,7 +1788,6 @@ private struct RotationScatterCanvas: View {
             let cx = mapX(xRaw[idx])
             let cy = mapY(yRaw[idx])
             let inBounds = cx >= minBoundX && cx <= maxBoundX && cy >= minBoundY && cy <= maxBoundY
-            if inBounds { inBoundsCount += 1 }
             let logPrem = log1p(max(0.0, OptionAnalyticsEngine.finite(row.premiumMillions)))
             let radius = CGFloat(6.5 + (logPrem / safeMaxLog) * 11.5)
             radiusBySymbol[row.symbol.uppercased()] = radius
@@ -1795,9 +1796,9 @@ private struct RotationScatterCanvas: View {
                 premDeltaPct: row.premDelta20DPct,
                 palette: palette
             )
-            let approxWidth = CGFloat(max(26, row.symbol.count * 7 + 8))
-            let approxHeight: CGFloat = 14
-            let initialOffsetY: CGFloat = (idx % 2 == 0) ? -(radius + 9.0) : (radius + 9.0)
+            let approxWidth = CGFloat(max(28, row.symbol.count * 7 + 10))
+            let approxHeight: CGFloat = 15.0
+            let initialOffsetY: CGFloat = (idx % 2 == 0) ? -(radius + 10.0) : (radius + 10.0)
             preliminaryPoints.append(
                 PlottedPoint(
                     row: row,
@@ -1812,9 +1813,55 @@ private struct RotationScatterCanvas: View {
             )
         }
 
-        let showAllVisibleLabels = inBoundsCount <= 14
+        // In 1x zoom, cap simultaneous visible ticker pills to top 10 highest-priority/notional tickers (+ currently selected ticker).
+        // In 2x core zoom, keep all in-bounds tickers labeled.
+        let visibleLabelSymbols: Set<String> = {
+            let inBoundsRows = preliminaryPoints.filter(\.isInPlotBounds).map(\.row)
+            if isCoreZoomed {
+                return Set(inBoundsRows.map { $0.symbol.uppercased() })
+            }
+
+            var chosen: [String] = []
+            var chosenSet = Set<String>()
+            let focusedKey = focusedSymbol.uppercased()
+            if inBoundsRows.contains(where: { $0.symbol.uppercased() == focusedKey }) {
+                chosen.append(focusedKey)
+                chosenSet.insert(focusedKey)
+            }
+
+            let rankedRows = inBoundsRows.sorted { lhs, rhs in
+                let lPrem = log1p(max(0.0, OptionAnalyticsEngine.finite(lhs.premiumMillions))) / safeMaxLog
+                let rPrem = log1p(max(0.0, OptionAnalyticsEngine.finite(rhs.premiumMillions))) / safeMaxLog
+                let lVol = abs(OptionAnalyticsEngine.finite(lhs.volDelta20DPct))
+                let lPre = abs(OptionAnalyticsEngine.finite(lhs.premDelta20DPct)) * 0.25
+                let rVol = abs(OptionAnalyticsEngine.finite(rhs.volDelta20DPct))
+                let rPre = abs(OptionAnalyticsEngine.finite(rhs.premDelta20DPct)) * 0.25
+                let lMove = min(1.5, (lVol + lPre) / 140.0)
+                let rMove = min(1.5, (rVol + rPre) / 140.0)
+                let lScore = lPrem * 0.62 + lMove * 0.38
+                let rScore = rPrem * 0.62 + rMove * 0.38
+                if lScore != rScore { return lScore > rScore }
+                return lhs.symbol < rhs.symbol
+            }
+
+            for row in rankedRows {
+                if chosen.count >= 10 { break }
+                let key = row.symbol.uppercased()
+                if chosenSet.contains(key) == false {
+                    chosen.append(key)
+                    chosenSet.insert(key)
+                }
+            }
+
+            if let sel = selectedSymbol?.uppercased(),
+               inBoundsRows.contains(where: { $0.symbol.uppercased() == sel }) {
+                chosenSet.insert(sel)
+            }
+            return chosenSet
+        }()
+
         var points: [PlottedPoint] = preliminaryPoints.map { pt in
-            let shouldShow = pt.isInPlotBounds && (showAllVisibleLabels || prioritySymbols.contains(pt.row.symbol.uppercased()))
+            let shouldShow = pt.isInPlotBounds && visibleLabelSymbols.contains(pt.row.symbol.uppercased())
             return PlottedPoint(
                 row: pt.row,
                 center: pt.center,
@@ -1827,60 +1874,218 @@ private struct RotationScatterCanvas: View {
             )
         }
 
+        // Map lane centroids before running the coupled repulsion solver so ticker pills actively clear space around them
+        var plottedCentroids: [PlottedCentroid] = []
+        if showCentroids {
+            let isZH = language == .zhHans
+            for centroid in centroids where centroid.count > 0 {
+                let cx = mapX(symlog(centroid.avgVolDeltaPct, scale: 32.0))
+                let cy = mapY(symlog(centroid.avgPremDeltaPct, scale: 42.0))
+                guard cx.isFinite && cy.isFinite else { continue }
+                guard cx >= minBoundX && cx <= maxBoundX && cy >= minBoundY && cy <= maxBoundY else { continue }
+
+                let fillColor: Color
+                let borderColor: Color
+                let tagText: String
+                let initDX: CGFloat
+                let initDY: CGFloat
+                switch centroid.lane {
+                case .index:
+                    fillColor = palette.accentGold
+                    borderColor = palette.inkPrimary
+                    tagText = isZH ? "◆指数" : "◆Idx"
+                    initDX = -14.0
+                    initDY = -20.0
+                case .etf:
+                    fillColor = palette.positiveEmerald
+                    borderColor = palette.card
+                    tagText = "◆ETF"
+                    initDX = 0.0
+                    initDY = -22.0
+                case .singleStock:
+                    fillColor = palette.inkPrimary
+                    borderColor = palette.accentGold
+                    tagText = isZH ? "◆个股" : "◆Stk"
+                    initDX = 16.0
+                    initDY = 20.0
+                }
+
+                let approxW: CGFloat = isZH && centroid.lane != .etf ? 52.0 : 48.0
+                let approxH: CGFloat = 17.0
+                plottedCentroids.append(
+                    PlottedCentroid(
+                        lane: centroid.lane,
+                        count: centroid.count,
+                        center: CGPoint(x: cx, y: cy),
+                        fillColor: fillColor,
+                        borderColor: borderColor,
+                        tagText: tagText,
+                        labelCenter: CGPoint(x: cx + initDX, y: cy + initDY),
+                        labelSize: CGSize(width: approxW, height: approxH)
+                    )
+                )
+            }
+        }
+
         let minLabelY: CGFloat = 24.0
         let maxLabelY: CGFloat = max(minLabelY + 4.0, size.height - 24.0)
-
         let labelIndices = points.indices.filter { points[$0].showLabel }
         let visibleIndices = points.indices.filter { points[$0].isInPlotBounds }
 
-        // Pass 1: Collision-repulsion for active ticker labels
-        for _ in 0..<24 {
+        // Coupled collision-repulsion with expanded exclusion margins around Lane Centroid diamonds & badges.
+        // Iterations 0..<26 include gentle anchor springs; final 8 iterations run springless to guarantee crisp zero overlap.
+        let totalPasses = 34
+        let springCutPass = 26
+        for pass in 0..<totalPasses {
+            let useSpring = pass < springCutPass
+
             for i in labelIndices {
                 var fx: CGFloat = 0
                 var fy: CGFloat = 0
                 let pi = points[i]
 
+                // Ticker vs Ticker pill repulsion
                 for j in labelIndices where i != j {
                     let pj = points[j]
                     let dx = pi.labelCenter.x - pj.labelCenter.x
                     let dy = pi.labelCenter.y - pj.labelCenter.y
-                    let minDX = (pi.labelSize.width + pj.labelSize.width) * 0.5 + 4.0
-                    let minDY = (pi.labelSize.height + pj.labelSize.height) * 0.5 + 3.0
+                    let minDX = (pi.labelSize.width + pj.labelSize.width) * 0.5 + 5.0
+                    let minDY = (pi.labelSize.height + pj.labelSize.height) * 0.5 + 4.0
                     let overlapX = minDX - abs(dx)
                     let overlapY = minDY - abs(dy)
                     if overlapX > 0 && overlapY > 0 {
                         if overlapY <= overlapX {
                             let dir: CGFloat = (dy == 0) ? (i < j ? -1 : 1) : (dy > 0 ? 1 : -1)
-                            fy += dir * (overlapY * 0.55 + 0.6)
+                            fy += dir * (overlapY * 0.58 + 0.7)
                         } else {
                             let dir: CGFloat = (dx == 0) ? (i < j ? -1 : 1) : (dx > 0 ? 1 : -1)
-                            fx += dir * (overlapX * 0.55 + 0.6)
+                            fx += dir * (overlapX * 0.58 + 0.7)
                         }
                     }
                 }
 
-                for j in visibleIndices where i != j {
-                    let pj = points[j]
-                    let bdx = pi.labelCenter.x - pj.center.x
-                    let bdy = pi.labelCenter.y - pj.center.y
-                    let bDist = max(1.0, hypot(bdx, bdy))
-                    let minBubbleDist = pj.radius + 10.0
-                    if bDist < minBubbleDist {
-                        let push = (minBubbleDist - bDist) * 0.35
-                        fx += (bdx / bDist) * push
-                        fy += (bdy / bDist) * push
+                // Ticker pill vs Centroid badge & diamond expanded exclusion zone
+                for cj in plottedCentroids {
+                    let dx = pi.labelCenter.x - cj.labelCenter.x
+                    let dy = pi.labelCenter.y - cj.labelCenter.y
+                    let minDX = (pi.labelSize.width + cj.labelSize.width) * 0.5 + 11.0
+                    let minDY = (pi.labelSize.height + cj.labelSize.height) * 0.5 + 9.0
+                    let overlapX = minDX - abs(dx)
+                    let overlapY = minDY - abs(dy)
+                    if overlapX > 0 && overlapY > 0 {
+                        if overlapY <= overlapX {
+                            let dir: CGFloat = dy >= 0 ? 1 : -1
+                            fy += dir * (overlapY * 0.75 + 1.2)
+                        } else {
+                            let dir: CGFloat = dx >= 0 ? 1 : -1
+                            fx += dir * (overlapX * 0.75 + 1.2)
+                        }
+                    }
+
+                    let ddx = pi.labelCenter.x - cj.center.x
+                    let ddy = pi.labelCenter.y - cj.center.y
+                    let dDist = max(1.0, hypot(ddx, ddy))
+                    let minDiamondDist: CGFloat = 24.0
+                    if dDist < minDiamondDist {
+                        let push = (minDiamondDist - dDist) * 0.55
+                        fx += (ddx / dDist) * push
+                        fy += (ddy / dDist) * push
                     }
                 }
 
-                let anchorX = pi.center.x
-                let anchorY = pi.center.y - pi.radius - 9.0
-                fx += (anchorX - pi.labelCenter.x) * 0.08
-                fy += (anchorY - pi.labelCenter.y) * 0.08
+                if useSpring {
+                    for j in visibleIndices where i != j {
+                        let pj = points[j]
+                        let bdx = pi.labelCenter.x - pj.center.x
+                        let bdy = pi.labelCenter.y - pj.center.y
+                        let bDist = max(1.0, hypot(bdx, bdy))
+                        let minBubbleDist = pj.radius + 10.0
+                        if bDist < minBubbleDist {
+                            let push = (minBubbleDist - bDist) * 0.30
+                            fx += (bdx / bDist) * push
+                            fy += (bdy / bDist) * push
+                        }
+                    }
+
+                    let anchorX = pi.center.x
+                    let anchorY = pi.center.y - pi.radius - 10.0
+                    fx += (anchorX - pi.labelCenter.x) * 0.06
+                    fy += (anchorY - pi.labelCenter.y) * 0.06
+                }
 
                 let nx = pi.labelCenter.x + fx
                 let ny = pi.labelCenter.y + fy
                 let halfW = pi.labelSize.width * 0.5 + 4.0
                 points[i].labelCenter = CGPoint(
+                    x: min(max(nx, halfW), max(halfW, size.width - halfW)),
+                    y: min(max(ny, minLabelY), maxLabelY)
+                )
+            }
+
+            // Repel centroid badges against each other and against ticker pills with expanded margins
+            for i in 0..<plottedCentroids.count {
+                var fx: CGFloat = 0
+                var fy: CGFloat = 0
+                let ci = plottedCentroids[i]
+
+                for j in 0..<plottedCentroids.count where i != j {
+                    let cj = plottedCentroids[j]
+                    let dx = ci.labelCenter.x - cj.labelCenter.x
+                    let dy = ci.labelCenter.y - cj.labelCenter.y
+                    let minDX = (ci.labelSize.width + cj.labelSize.width) * 0.5 + 9.0
+                    let minDY = (ci.labelSize.height + cj.labelSize.height) * 0.5 + 7.0
+                    let overlapX = minDX - abs(dx)
+                    let overlapY = minDY - abs(dy)
+                    if overlapX > 0 && overlapY > 0 {
+                        if overlapY <= overlapX {
+                            let dir: CGFloat = (dy == 0) ? (i < j ? -1 : 1) : (dy > 0 ? 1 : -1)
+                            fy += dir * (overlapY * 0.65 + 0.9)
+                        } else {
+                            let dir: CGFloat = (dx == 0) ? (i < j ? -1 : 1) : (dx > 0 ? 1 : -1)
+                            fx += dir * (overlapX * 0.65 + 0.9)
+                        }
+                    }
+
+                    let ddx = ci.labelCenter.x - cj.center.x
+                    let ddy = ci.labelCenter.y - cj.center.y
+                    let dDist = max(1.0, hypot(ddx, ddy))
+                    if dDist < 22.0 {
+                        let push = (22.0 - dDist) * 0.45
+                        fx += (ddx / dDist) * push
+                        fy += (ddy / dDist) * push
+                    }
+                }
+
+                for tIdx in labelIndices {
+                    let pt = points[tIdx]
+                    let dx = ci.labelCenter.x - pt.labelCenter.x
+                    let dy = ci.labelCenter.y - pt.labelCenter.y
+                    let minDX = (ci.labelSize.width + pt.labelSize.width) * 0.5 + 11.0
+                    let minDY = (ci.labelSize.height + pt.labelSize.height) * 0.5 + 9.0
+                    let overlapX = minDX - abs(dx)
+                    let overlapY = minDY - abs(dy)
+                    if overlapX > 0 && overlapY > 0 {
+                        if overlapY <= overlapX {
+                            let dir: CGFloat = dy >= 0 ? 1 : -1
+                            fy += dir * (overlapY * 0.65 + 1.0)
+                        } else {
+                            let dir: CGFloat = dx >= 0 ? 1 : -1
+                            fx += dir * (overlapX * 0.65 + 1.0)
+                        }
+                    }
+                }
+
+                if useSpring {
+                    let anchorX = ci.center.x
+                    let anchorY = ci.center.y - 20.0
+                    fx += (anchorX - ci.labelCenter.x) * 0.05
+                    fy += (anchorY - ci.labelCenter.y) * 0.05
+                }
+
+                let nx = ci.labelCenter.x + fx
+                let ny = ci.labelCenter.y + fy
+                let halfW = ci.labelSize.width * 0.5 + 5.0
+                plottedCentroids[i].labelCenter = CGPoint(
                     x: min(max(nx, halfW), max(halfW, size.width - halfW)),
                     y: min(max(ny, minLabelY), maxLabelY)
                 )
@@ -1919,125 +2124,6 @@ private struct RotationScatterCanvas: View {
                         isHighlighted: isHighlighted
                     )
                 )
-            }
-        }
-
-        // Map lane centroids & run Pass 2 non-overlapping tag repulsion
-        var plottedCentroids: [PlottedCentroid] = []
-        if showCentroids {
-            let isZH = language == .zhHans
-            for (idx, centroid) in centroids.enumerated() where centroid.count > 0 {
-                let cx = mapX(symlog(centroid.avgVolDeltaPct, scale: 32.0))
-                let cy = mapY(symlog(centroid.avgPremDeltaPct, scale: 42.0))
-                guard cx.isFinite && cy.isFinite else { continue }
-                guard cx >= minBoundX && cx <= maxBoundX && cy >= minBoundY && cy <= maxBoundY else { continue }
-
-                let fillColor: Color
-                let borderColor: Color
-                let tagText: String
-                switch centroid.lane {
-                case .index:
-                    fillColor = palette.accentGold
-                    borderColor = palette.inkPrimary
-                    tagText = isZH ? "◆指数" : "◆Idx"
-                case .etf:
-                    fillColor = palette.positiveEmerald
-                    borderColor = palette.card
-                    tagText = "◆ETF"
-                case .singleStock:
-                    fillColor = palette.inkPrimary
-                    borderColor = palette.accentGold
-                    tagText = isZH ? "◆个股" : "◆Stk"
-                }
-
-                let approxW = CGFloat(max(42, tagText.count * 9 + 10))
-                let approxH: CGFloat = 15.0
-                let offsetY: CGFloat = (idx % 2 == 0) ? -18.0 : 18.0
-                plottedCentroids.append(
-                    PlottedCentroid(
-                        lane: centroid.lane,
-                        count: centroid.count,
-                        center: CGPoint(x: cx, y: cy),
-                        fillColor: fillColor,
-                        borderColor: borderColor,
-                        tagText: tagText,
-                        labelCenter: CGPoint(x: cx, y: cy + offsetY),
-                        labelSize: CGSize(width: approxW, height: approxH)
-                    )
-                )
-            }
-
-            // Pass 2: Separate centroid tags from each other and from ticker pills
-            for _ in 0..<22 {
-                for i in 0..<plottedCentroids.count {
-                    var fx: CGFloat = 0
-                    var fy: CGFloat = 0
-                    let ci = plottedCentroids[i]
-
-                    // Repel against other centroid tags
-                    for j in 0..<plottedCentroids.count where i != j {
-                        let cj = plottedCentroids[j]
-                        let dx = ci.labelCenter.x - cj.labelCenter.x
-                        let dy = ci.labelCenter.y - cj.labelCenter.y
-                        let minDX = (ci.labelSize.width + cj.labelSize.width) * 0.5 + 6.0
-                        let minDY = (ci.labelSize.height + cj.labelSize.height) * 0.5 + 4.0
-                        let overlapX = minDX - abs(dx)
-                        let overlapY = minDY - abs(dy)
-                        if overlapX > 0 && overlapY > 0 {
-                            if overlapY <= overlapX {
-                                let dir: CGFloat = (dy == 0) ? (i < j ? -1 : 1) : (dy > 0 ? 1 : -1)
-                                fy += dir * (overlapY * 0.6 + 0.8)
-                            } else {
-                                let dir: CGFloat = (dx == 0) ? (i < j ? -1 : 1) : (dx > 0 ? 1 : -1)
-                                fx += dir * (overlapX * 0.6 + 0.8)
-                            }
-                        }
-
-                        // Repel away from other centroid diamonds
-                        let ddx = ci.labelCenter.x - cj.center.x
-                        let ddy = ci.labelCenter.y - cj.center.y
-                        let dDist = max(1.0, hypot(ddx, ddy))
-                        if dDist < 18.0 {
-                            let push = (18.0 - dDist) * 0.4
-                            fx += (ddx / dDist) * push
-                            fy += (ddy / dDist) * push
-                        }
-                    }
-
-                    // Repel against active ticker label pills
-                    for tIdx in labelIndices {
-                        let pt = points[tIdx]
-                        let dx = ci.labelCenter.x - pt.labelCenter.x
-                        let dy = ci.labelCenter.y - pt.labelCenter.y
-                        let minDX = (ci.labelSize.width + pt.labelSize.width) * 0.5 + 4.0
-                        let minDY = (ci.labelSize.height + pt.labelSize.height) * 0.5 + 3.0
-                        let overlapX = minDX - abs(dx)
-                        let overlapY = minDY - abs(dy)
-                        if overlapX > 0 && overlapY > 0 {
-                            if overlapY <= overlapX {
-                                let dir: CGFloat = dy >= 0 ? 1 : -1
-                                fy += dir * (overlapY * 0.55 + 0.7)
-                            } else {
-                                let dir: CGFloat = dx >= 0 ? 1 : -1
-                                fx += dir * (overlapX * 0.55 + 0.7)
-                            }
-                        }
-                    }
-
-                    // Gentle anchor spring toward own diamond marker
-                    let anchorX = ci.center.x
-                    let anchorY = ci.center.y - 17.0
-                    fx += (anchorX - ci.labelCenter.x) * 0.07
-                    fy += (anchorY - ci.labelCenter.y) * 0.07
-
-                    let nx = ci.labelCenter.x + fx
-                    let ny = ci.labelCenter.y + fy
-                    let halfW = ci.labelSize.width * 0.5 + 5.0
-                    plottedCentroids[i].labelCenter = CGPoint(
-                        x: min(max(nx, halfW), max(halfW, size.width - halfW)),
-                        y: min(max(ny, minLabelY), maxLabelY)
-                    )
-                }
             }
         }
 

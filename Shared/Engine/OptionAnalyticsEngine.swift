@@ -617,6 +617,66 @@ public struct CumulativeIntradayPoint: Codable, Hashable, Identifiable, Sendable
     }
 }
 
+public struct StrikeWallMetric: Codable, Hashable, Identifiable, Sendable {
+    public var id: Double { strike }
+    public let strike: Double
+    public let callOI: Int
+    public let putOI: Int
+    public let netGEXMillions: Double
+    public let callIV: Double?
+    public let putIV: Double?
+
+    public init(
+        strike: Double,
+        callOI: Int,
+        putOI: Int,
+        netGEXMillions: Double,
+        callIV: Double?,
+        putIV: Double?
+    ) {
+        self.strike = strike
+        self.callOI = callOI
+        self.putOI = putOI
+        self.netGEXMillions = netGEXMillions
+        self.callIV = callIV
+        self.putIV = putIV
+    }
+}
+
+public struct OptionChainSurfaceResult: Codable, Hashable, Sendable {
+    public let strikes: [StrikeWallMetric]
+    public let maxPainStrike: Double
+    public let callWallStrike: Double
+    public let putWallStrike: Double
+    public let gammaFlipStrike: Double
+    public let totalNetGEXMillions: Double
+    public let putCallOIRatio: Double
+    public let atmIVPct: Double
+    public let skew25DeltaPct: Double
+
+    public init(
+        strikes: [StrikeWallMetric],
+        maxPainStrike: Double,
+        callWallStrike: Double,
+        putWallStrike: Double,
+        gammaFlipStrike: Double,
+        totalNetGEXMillions: Double,
+        putCallOIRatio: Double,
+        atmIVPct: Double,
+        skew25DeltaPct: Double
+    ) {
+        self.strikes = strikes
+        self.maxPainStrike = maxPainStrike
+        self.callWallStrike = callWallStrike
+        self.putWallStrike = putWallStrike
+        self.gammaFlipStrike = gammaFlipStrike
+        self.totalNetGEXMillions = totalNetGEXMillions
+        self.putCallOIRatio = putCallOIRatio
+        self.atmIVPct = atmIVPct
+        self.skew25DeltaPct = skew25DeltaPct
+    }
+}
+
 // MARK: - Option Analytics Engine
 
 public enum OptionAnalyticsEngine: Sendable {
@@ -1689,6 +1749,500 @@ public enum OptionAnalyticsEngine: Sendable {
             }
         }
         // Deduplicate closely spaced breakevens
+        var uniqueBE: [Double] = []
+        for be in breakEvens.sorted() {
+            if let last = uniqueBE.last, abs(be - last) < 0.05 { continue }
+            uniqueBE.append(be)
+        }
+
+        let maxProfit = points.map(\.expirationPnL).max() ?? 0.0
+        let maxLoss = points.map(\.expirationPnL).min() ?? 0.0
+
+        return PayoffCurveResult(
+            points: points,
+            breakEvens: uniqueBE,
+            maxProfit: finite(maxProfit),
+            maxLoss: finite(maxLoss),
+            netDebitOrCredit: finite(netDebit),
+            netDelta: finite(netDelta),
+            netGamma: finite(netGamma),
+            netThetaDaily: finite(netTheta),
+            netVega: finite(netVega),
+            isMaxProfitUnlimited: netCallTailSlope > 1e-6,
+            isMaxLossUnlimited: netCallTailSlope < -1e-6
+        )
+    }
+
+    // MARK: - Wave B Quantitative Surface & Scenario Lab (OI Walls, GEX, Max Pain, IV Smile, T+N Scenario)
+
+    public static func optionChainSurfaceAnalytics(
+        chain: [OptionContractChainItem],
+        spot: Double
+    ) -> OptionChainSurfaceResult {
+        let validItems = chain.filter { $0.strike.isFinite && $0.strike > 0.0 }
+        guard validItems.isEmpty == false else {
+            let fallbackSpot = (spot.isFinite && spot > 0.0) ? spot : 0.0
+            return OptionChainSurfaceResult(
+                strikes: [],
+                maxPainStrike: fallbackSpot,
+                callWallStrike: fallbackSpot,
+                putWallStrike: fallbackSpot,
+                gammaFlipStrike: fallbackSpot,
+                totalNetGEXMillions: 0.0,
+                putCallOIRatio: 0.0,
+                atmIVPct: 0.0,
+                skew25DeltaPct: 0.0
+            )
+        }
+
+        let safeSpot: Double
+        if spot.isFinite && spot > 0.0 {
+            safeSpot = spot
+        } else if let refSpot = validItems.first(where: { $0.underlyingPrice.isFinite && $0.underlyingPrice > 0.0 })?.underlyingPrice {
+            safeSpot = refSpot
+        } else {
+            let sortedStrikes = validItems.map(\.strike).sorted()
+            safeSpot = sortedStrikes[sortedStrikes.count / 2]
+        }
+
+        // Dealer Net GEX in $M: (callGamma * callOI - putGamma * putOI) * 100 * spot^2 * 0.01 / 1e6
+        let gexScale = finite((safeSpot * safeSpot) / 1_000_000.0)
+
+        struct StrikeAccumulator {
+            let strike: Double
+            var callOI: Int = 0
+            var putOI: Int = 0
+            var netGEXMillions: Double = 0.0
+            var callIVWeightedSum: Double = 0.0
+            var callIVWeight: Double = 0.0
+            var putIVWeightedSum: Double = 0.0
+            var putIVWeight: Double = 0.0
+            var callAbsDeltaSum: Double = 0.0
+            var callDeltaCount: Int = 0
+            var putAbsDeltaSum: Double = 0.0
+            var putDeltaCount: Int = 0
+        }
+
+        var bucketsByKey: [Int64: StrikeAccumulator] = [:]
+        bucketsByKey.reserveCapacity(validItems.count)
+
+        for item in validItems {
+            let clampedStrike = clamped(item.strike, min: 0.0001, max: 1_000_000_000.0)
+            let key = Int64((clampedStrike * 10_000.0).rounded())
+            let canonicalStrike = Double(key) / 10_000.0
+
+            var acc = bucketsByKey[key] ?? StrikeAccumulator(strike: canonicalStrike)
+            let oi = max(0, item.openInterest)
+            let gamma = max(0.0, finite(item.gamma))
+            let gexContrib = finite(gamma * Double(oi) * gexScale)
+
+            let normalizedIV: Double?
+            if item.impliedVol.isFinite && item.impliedVol > 0.0 {
+                let pct = item.impliedVol <= 5.0 ? (item.impliedVol * 100.0) : item.impliedVol
+                normalizedIV = clamped(pct, min: 0.0, max: 300.0)
+            } else {
+                normalizedIV = nil
+            }
+            let ivWeight = Double(max(1, oi))
+            let absDelta = item.delta.isFinite ? abs(item.delta) : 0.0
+
+            if item.isCall {
+                acc.callOI += oi
+                acc.netGEXMillions = finite(acc.netGEXMillions + gexContrib)
+                if let iv = normalizedIV {
+                    acc.callIVWeightedSum += iv * ivWeight
+                    acc.callIVWeight += ivWeight
+                }
+                if absDelta > 0.001 && absDelta < 0.999 {
+                    acc.callAbsDeltaSum += absDelta
+                    acc.callDeltaCount += 1
+                }
+            } else {
+                acc.putOI += oi
+                acc.netGEXMillions = finite(acc.netGEXMillions - gexContrib)
+                if let iv = normalizedIV {
+                    acc.putIVWeightedSum += iv * ivWeight
+                    acc.putIVWeight += ivWeight
+                }
+                if absDelta > 0.001 && absDelta < 0.999 {
+                    acc.putAbsDeltaSum += absDelta
+                    acc.putDeltaCount += 1
+                }
+            }
+
+            bucketsByKey[key] = acc
+        }
+
+        let sortedKeys = bucketsByKey.keys.sorted()
+        var strikes: [StrikeWallMetric] = []
+        var avgCallDeltas: [Double?] = []
+        var avgPutDeltas: [Double?] = []
+        strikes.reserveCapacity(sortedKeys.count)
+        avgCallDeltas.reserveCapacity(sortedKeys.count)
+        avgPutDeltas.reserveCapacity(sortedKeys.count)
+
+        var totalCallOI = 0
+        var totalPutOI = 0
+        var totalNetGEX = 0.0
+
+        for key in sortedKeys {
+            guard let acc = bucketsByKey[key] else { continue }
+            let callIV: Double? = acc.callIVWeight > 0.0
+                ? clamped(acc.callIVWeightedSum / acc.callIVWeight, min: 0.0, max: 300.0)
+                : nil
+            let putIV: Double? = acc.putIVWeight > 0.0
+                ? clamped(acc.putIVWeightedSum / acc.putIVWeight, min: 0.0, max: 300.0)
+                : nil
+            let metric = StrikeWallMetric(
+                strike: acc.strike,
+                callOI: acc.callOI,
+                putOI: acc.putOI,
+                netGEXMillions: finite(acc.netGEXMillions),
+                callIV: callIV,
+                putIV: putIV
+            )
+            strikes.append(metric)
+            avgCallDeltas.append(acc.callDeltaCount > 0 ? (acc.callAbsDeltaSum / Double(acc.callDeltaCount)) : nil)
+            avgPutDeltas.append(acc.putDeltaCount > 0 ? (acc.putAbsDeltaSum / Double(acc.putDeltaCount)) : nil)
+
+            totalCallOI += acc.callOI
+            totalPutOI += acc.putOI
+            totalNetGEX = finite(totalNetGEX + metric.netGEXMillions)
+        }
+
+        guard let firstMetric = strikes.first, let lastMetric = strikes.last else {
+            return OptionChainSurfaceResult(
+                strikes: [],
+                maxPainStrike: safeSpot,
+                callWallStrike: safeSpot,
+                putWallStrike: safeSpot,
+                gammaFlipStrike: safeSpot,
+                totalNetGEXMillions: 0.0,
+                putCallOIRatio: 0.0,
+                atmIVPct: 0.0,
+                skew25DeltaPct: 0.0
+            )
+        }
+
+        // Call Wall & Put Wall (highest OI, tie-breaking by proximity to spot then lower strike)
+        var bestCallWall = firstMetric
+        var bestPutWall = firstMetric
+        for m in strikes {
+            let mDist = abs(m.strike - safeSpot)
+            let callBestDist = abs(bestCallWall.strike - safeSpot)
+            if m.callOI > bestCallWall.callOI
+                || (m.callOI == bestCallWall.callOI && mDist < callBestDist - 1e-9) {
+                bestCallWall = m
+            }
+            let putBestDist = abs(bestPutWall.strike - safeSpot)
+            if m.putOI > bestPutWall.putOI
+                || (m.putOI == bestPutWall.putOI && mDist < putBestDist - 1e-9) {
+                bestPutWall = m
+            }
+        }
+
+        // Max Pain: strike S minimizing sum_k [max(0, S - K) * callOI + max(0, K - S) * putOI]
+        var maxPainStrike = firstMetric.strike
+        var bestPayout = Double.greatestFiniteMagnitude
+        for candidate in strikes {
+            let s = candidate.strike
+            var payout = 0.0
+            for other in strikes {
+                if s > other.strike {
+                    payout += (s - other.strike) * Double(other.callOI)
+                } else if other.strike > s {
+                    payout += (other.strike - s) * Double(other.putOI)
+                }
+            }
+            let candDist = abs(s - safeSpot)
+            let bestDist = abs(maxPainStrike - safeSpot)
+            if payout < bestPayout - 1e-6
+                || (abs(payout - bestPayout) <= 1e-6 && candDist < bestDist - 1e-9) {
+                bestPayout = payout
+                maxPainStrike = s
+            }
+        }
+
+        // Gamma Flip: interpolated zero-crossing of Net GEX closest to spot, clamped to [minStrike, maxStrike]
+        let minStrike = firstMetric.strike
+        let maxStrike = lastMetric.strike
+        var zeroCrossings: [Double] = []
+        if strikes.count >= 2 {
+            for idx in 0..<(strikes.count - 1) {
+                let g0 = strikes[idx].netGEXMillions
+                let g1 = strikes[idx + 1].netGEXMillions
+                if (g0 < 0.0 && g1 > 0.0) || (g0 > 0.0 && g1 < 0.0) {
+                    let denom = g1 - g0
+                    if abs(denom) > 1e-12 {
+                        let frac = clamped(-g0 / denom, min: 0.0, max: 1.0)
+                        let cross = strikes[idx].strike + frac * (strikes[idx + 1].strike - strikes[idx].strike)
+                        if cross.isFinite {
+                            zeroCrossings.append(cross)
+                        }
+                    }
+                }
+            }
+            for idx in 1..<(strikes.count - 1) {
+                let g = strikes[idx].netGEXMillions
+                if abs(g) <= 1e-9 {
+                    let prevG = strikes[idx - 1].netGEXMillions
+                    let nextG = strikes[idx + 1].netGEXMillions
+                    if (prevG < 0.0 && nextG > 0.0) || (prevG > 0.0 && nextG < 0.0) {
+                        zeroCrossings.append(strikes[idx].strike)
+                    }
+                }
+            }
+        }
+
+        let rawGammaFlip: Double
+        if let closestCross = zeroCrossings.min(by: { abs($0 - safeSpot) < abs($1 - safeSpot) }) {
+            rawGammaFlip = closestCross
+        } else {
+            // No sign flip: select strike whose net GEX is nearest zero (tie-break by spot proximity)
+            var nearestZero = firstMetric
+            for m in strikes {
+                let absM = abs(m.netGEXMillions)
+                let absBest = abs(nearestZero.netGEXMillions)
+                if absM < absBest - 1e-9
+                    || (abs(absM - absBest) <= 1e-9 && abs(m.strike - safeSpot) < abs(nearestZero.strike - safeSpot) - 1e-9) {
+                    nearestZero = m
+                }
+            }
+            rawGammaFlip = nearestZero.strike
+        }
+        let gammaFlipStrike = clamped(rawGammaFlip, min: minStrike, max: maxStrike, fallback: safeSpot)
+
+        // Put / Call OI Ratio
+        let putCallOIRatio: Double
+        if totalCallOI > 0 {
+            putCallOIRatio = clamped(Double(totalPutOI) / Double(totalCallOI), min: 0.0, max: 999.0)
+        } else {
+            putCallOIRatio = 0.0
+        }
+
+        // ATM IV (%): closest strike to spot having at least one valid IV
+        var atmIVPct = 0.0
+        var bestATMDist = Double.greatestFiniteMagnitude
+        for m in strikes {
+            let candidateIV: Double?
+            if let cIV = m.callIV, let pIV = m.putIV {
+                candidateIV = (cIV + pIV) * 0.5
+            } else if let cIV = m.callIV {
+                candidateIV = cIV
+            } else if let pIV = m.putIV {
+                candidateIV = pIV
+            } else {
+                candidateIV = nil
+            }
+            if let iv = candidateIV {
+                let dist = abs(m.strike - safeSpot)
+                if dist < bestATMDist - 1e-9 {
+                    bestATMDist = dist
+                    atmIVPct = clamped(iv, min: 0.0, max: 300.0)
+                }
+            }
+        }
+
+        // 25-Delta Skew (% pts): OTM Put IV (~25Δ) minus OTM Call IV (~25Δ)
+        var otmPutIV: Double?
+        var otmPutHasDelta = false
+        var otmPutScore = Double.greatestFiniteMagnitude
+        let putMoneynessTarget = safeSpot * 0.95
+
+        var otmCallIV: Double?
+        var otmCallHasDelta = false
+        var otmCallScore = Double.greatestFiniteMagnitude
+        let callMoneynessTarget = safeSpot * 1.05
+
+        for idx in 0..<strikes.count {
+            let m = strikes[idx]
+            if m.strike < safeSpot - 1e-9, let pIV = m.putIV {
+                if let pDelta = avgPutDeltas[idx] {
+                    let score = abs(pDelta - 0.25)
+                    if otmPutHasDelta == false || score < otmPutScore - 1e-9 {
+                        otmPutHasDelta = true
+                        otmPutScore = score
+                        otmPutIV = pIV
+                    }
+                } else if otmPutHasDelta == false {
+                    let score = abs(m.strike - putMoneynessTarget)
+                    if score < otmPutScore - 1e-9 {
+                        otmPutScore = score
+                        otmPutIV = pIV
+                    }
+                }
+            }
+
+            if m.strike > safeSpot + 1e-9, let cIV = m.callIV {
+                if let cDelta = avgCallDeltas[idx] {
+                    let score = abs(cDelta - 0.25)
+                    if otmCallHasDelta == false || score < otmCallScore - 1e-9 {
+                        otmCallHasDelta = true
+                        otmCallScore = score
+                        otmCallIV = cIV
+                    }
+                } else if otmCallHasDelta == false {
+                    let score = abs(m.strike - callMoneynessTarget)
+                    if score < otmCallScore - 1e-9 {
+                        otmCallScore = score
+                        otmCallIV = cIV
+                    }
+                }
+            }
+        }
+
+        let skew25DeltaPct: Double
+        if let pIV = otmPutIV, let cIV = otmCallIV {
+            skew25DeltaPct = clamped(pIV - cIV, min: -200.0, max: 200.0)
+        } else {
+            skew25DeltaPct = 0.0
+        }
+
+        return OptionChainSurfaceResult(
+            strikes: strikes,
+            maxPainStrike: finite(maxPainStrike, fallback: safeSpot),
+            callWallStrike: finite(bestCallWall.strike, fallback: safeSpot),
+            putWallStrike: finite(bestPutWall.strike, fallback: safeSpot),
+            gammaFlipStrike: finite(gammaFlipStrike, fallback: safeSpot),
+            totalNetGEXMillions: finite(totalNetGEX),
+            putCallOIRatio: finite(putCallOIRatio),
+            atmIVPct: finite(atmIVPct),
+            skew25DeltaPct: finite(skew25DeltaPct)
+        )
+    }
+
+    public static func payoffCurveWithScenario(
+        legs: [OptionPayoffLeg],
+        spot: Double,
+        ivShiftPct: Double,
+        daysElapsed: Double,
+        steps: Int = 64,
+        rate: Double = 0.042
+    ) -> PayoffCurveResult {
+        let safeSpot = max(0.5, finite(spot, fallback: 100.0))
+        let count = max(11, min(201, steps))
+        guard legs.isEmpty == false else {
+            return PayoffCurveResult(
+                points: [],
+                breakEvens: [],
+                maxProfit: 0,
+                maxLoss: 0,
+                netDebitOrCredit: 0,
+                netDelta: 0,
+                netGamma: 0,
+                netThetaDaily: 0,
+                netVega: 0,
+                isMaxProfitUnlimited: false,
+                isMaxLossUnlimited: false
+            )
+        }
+
+        let safeIVShift = clamped(ivShiftPct, min: -100.0, max: 300.0, fallback: 0.0)
+        let safeDaysElapsed = max(0.0, finite(daysElapsed, fallback: 0.0))
+        let safeRate = clamped(rate, min: -0.10, max: 0.50, fallback: 0.042)
+
+        let strikes = legs.map { max(0.5, finite($0.strike, fallback: safeSpot)) }
+        let minStrike = strikes.min() ?? safeSpot
+        let maxStrike = strikes.max() ?? safeSpot
+        let lowerBound = max(0.25, min(safeSpot * 0.72, minStrike * 0.80))
+        let upperBound = max(safeSpot * 1.28, maxStrike * 1.20)
+        let span = max(1.0, upperBound - lowerBound)
+
+        var points: [PayoffCurvePoint] = []
+        points.reserveCapacity(count)
+
+        var netDebit = 0.0
+        var netDelta = 0.0
+        var netGamma = 0.0
+        var netTheta = 0.0
+        var netVega = 0.0
+        var netCallTailSlope = 0.0
+
+        for leg in legs {
+            let qty = Double(max(1, leg.contracts)) * 100.0
+            let sign: Double = leg.isLong ? 1.0 : -1.0
+            let prem = max(0.0, finite(leg.premium))
+            let baseIV = leg.impliedVol.isFinite ? leg.impliedVol : 0.35
+            let effectiveIV = clamped(max(0.05, baseIV + safeIVShift / 100.0), min: 0.05, max: 5.0)
+            let remainingDTE = max(0.0, max(0.0, finite(leg.dteDays)) - safeDaysElapsed)
+
+            netDebit += sign * prem * qty
+            if leg.isCall {
+                netCallTailSlope += sign * qty
+            }
+            let bsAtSpot = blackScholesPriceAndGreeks(
+                spot: safeSpot,
+                strike: leg.strike,
+                timeYears: remainingDTE / 365.0,
+                rate: safeRate,
+                iv: effectiveIV,
+                isCall: leg.isCall
+            )
+            netDelta += sign * bsAtSpot.delta * qty
+            netGamma += sign * bsAtSpot.gamma * qty
+            netTheta += sign * bsAtSpot.thetaDaily * qty
+            netVega += sign * bsAtSpot.vegaPer1PctIV * qty
+        }
+
+        for idx in 0..<count {
+            let frac = Double(idx) / Double(count - 1)
+            let px = lowerBound + frac * span
+            var expPnL = 0.0
+            var curPnL = 0.0
+
+            for leg in legs {
+                let qty = Double(max(1, leg.contracts)) * 100.0
+                let sign: Double = leg.isLong ? 1.0 : -1.0
+                let k = max(0.25, finite(leg.strike, fallback: safeSpot))
+                let prem = max(0.0, finite(leg.premium))
+                let intrinsic = leg.isCall ? max(0.0, px - k) : max(0.0, k - px)
+                expPnL += sign * (intrinsic - prem) * qty
+
+                let baseIV = leg.impliedVol.isFinite ? leg.impliedVol : 0.35
+                let effectiveIV = clamped(max(0.05, baseIV + safeIVShift / 100.0), min: 0.05, max: 5.0)
+                let remainingDTE = max(0.0, max(0.0, finite(leg.dteDays)) - safeDaysElapsed)
+
+                let bs = blackScholesPriceAndGreeks(
+                    spot: px,
+                    strike: k,
+                    timeYears: remainingDTE / 365.0,
+                    rate: safeRate,
+                    iv: effectiveIV,
+                    isCall: leg.isCall
+                )
+                curPnL += sign * (bs.price - prem) * qty
+            }
+
+            points.append(
+                PayoffCurvePoint(
+                    underlyingPrice: finite(px),
+                    expirationPnL: finite(expPnL),
+                    currentPnL: finite(curPnL)
+                )
+            )
+        }
+
+        var breakEvens: [Double] = []
+        if points.count >= 2 {
+            for idx in 1..<points.count {
+                let p0 = points[idx - 1]
+                let p1 = points[idx]
+                let y0 = p0.expirationPnL
+                let y1 = p1.expirationPnL
+                if abs(y0) < 1e-4 {
+                    breakEvens.append(p0.underlyingPrice)
+                } else if (y0 < 0 && y1 > 0) || (y0 > 0 && y1 < 0) {
+                    let denom = y1 - y0
+                    if abs(denom) > 1e-9 {
+                        let t = -y0 / denom
+                        let cross = p0.underlyingPrice + t * (p1.underlyingPrice - p0.underlyingPrice)
+                        if cross.isFinite {
+                            breakEvens.append(cross)
+                        }
+                    }
+                }
+            }
+        }
         var uniqueBE: [Double] = []
         for be in breakEvens.sorted() {
             if let last = uniqueBE.last, abs(be - last) < 0.05 { continue }

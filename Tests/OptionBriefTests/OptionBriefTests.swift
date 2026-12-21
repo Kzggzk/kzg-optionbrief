@@ -3033,17 +3033,17 @@ final class OptionBriefTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(mixedProfile.last).avg20DCumulativePct, 100.0, accuracy: 1e-9)
     }
 
-    // MARK: 8F. v1.03 Changelog Progression
+    // MARK: 8F. Changelog Progression (Updated for Wave B v1.06)
 
     func testDefaultChangelogV103ProgressionAndBilingualCompleteness() {
         let log = EmbeddedOptionBaseline.defaultChangelog()
-        XCTAssertEqual(log.count, 4)
-        XCTAssertEqual(log.map(\.version), ["1.03", "1.02", "1.01", "1.00"])
-        XCTAssertEqual(log.map(\.id), ["v1.03", "v1.02", "v1.01", "v1.00"])
-        XCTAssertEqual(Set(log.map(\.id)).count, 4)
+        XCTAssertEqual(log.count, 7)
+        XCTAssertEqual(log.map(\.version), ["1.06", "1.05", "1.04", "1.03", "1.02", "1.01", "1.00"])
+        XCTAssertEqual(log.map(\.id), ["v1.06", "v1.05", "v1.04", "v1.03", "v1.02", "v1.01", "v1.00"])
+        XCTAssertEqual(Set(log.map(\.id)).count, 7)
 
         for entry in log {
-            XCTAssertEqual(entry.dateISO, "2026-12-20")
+            XCTAssertFalse(entry.dateISO.isEmpty)
             XCTAssertFalse(entry.titleEN.isEmpty)
             XCTAssertFalse(entry.titleZH.isEmpty)
             XCTAssertNotEqual(entry.titleEN, entry.titleZH)
@@ -3059,10 +3059,659 @@ final class OptionBriefTests: XCTestCase {
         let (vm, suite) = try Self.makeTestViewModel()
         defer { Self.cleanupDefaults(suite) }
 
-        XCTAssertEqual(vm.changelog.count, 4)
-        XCTAssertEqual(vm.changelog.first?.version, "1.03")
+        XCTAssertEqual(vm.changelog.count, 7)
+        XCTAssertEqual(vm.changelog.first?.version, "1.06")
+        XCTAssertTrue(vm.changelog.contains(where: { $0.version == "1.03" }))
         XCTAssertEqual(vm.changelog.last?.version, "1.00")
     }
+
+    // MARK: - 9. Wave B (v1.04–v1.06) Surface Engine, Scenario Lab, Share Card & Changelog Tests
+
+    private func makeSyntheticChainItem(
+        strike: Double,
+        isCall: Bool,
+        openInterest: Int = 1_000,
+        impliedVol: Double = 0.40,
+        delta: Double = 0.0,
+        gamma: Double = 0.04,
+        expirationISO: String = "2026-12-24",
+        underlyingPrice: Double = 100.0
+    ) -> OptionContractChainItem {
+        let sideChar = isCall ? "C" : "P"
+        let cleanStrike = strike.isFinite ? Int((strike * 100.0).rounded()) : 0
+        return OptionContractChainItem(
+            contractTicker: "O:TEST\(expirationISO)\(sideChar)\(cleanStrike)",
+            underlying: "TEST",
+            expirationISO: expirationISO,
+            strike: strike,
+            isCall: isCall,
+            bid: 2.0,
+            ask: 2.2,
+            last: 2.1,
+            volume: max(1, openInterest / 2),
+            openInterest: openInterest,
+            impliedVol: impliedVol,
+            delta: delta,
+            gamma: gamma,
+            theta: -0.10,
+            vega: 0.12,
+            breakEven: strike.isFinite ? (isCall ? strike + 2.1 : max(0.0, strike - 2.1)) : 0.0,
+            underlyingPrice: underlyingPrice
+        )
+    }
+
+    // MARK: 9A. Option Chain Surface Analytics (OI Walls, Net GEX, Max Pain, Gamma Flip, ATM IV, 25Δ Skew)
+
+    func testOptionChainSurfaceCanonicalNVDABaselineCompletenessAndSorting() throws {
+        let spot = EmbeddedOptionBaseline.referenceSpotPrice(for: "NVDA")
+        let chain = EmbeddedOptionBaseline.sampleOptionChain(for: "NVDA")
+        let surface = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: chain, spot: spot)
+
+        XCTAssertEqual(surface.strikes.count, 7)
+        for idx in 1..<surface.strikes.count {
+            XCTAssertLessThan(surface.strikes[idx - 1].strike, surface.strikes[idx].strike)
+        }
+        let minK = try XCTUnwrap(surface.strikes.first).strike
+        let maxK = try XCTUnwrap(surface.strikes.last).strike
+
+        XCTAssertGreaterThanOrEqual(surface.maxPainStrike, minK)
+        XCTAssertLessThanOrEqual(surface.maxPainStrike, maxK)
+        XCTAssertGreaterThanOrEqual(surface.callWallStrike, minK)
+        XCTAssertLessThanOrEqual(surface.callWallStrike, maxK)
+        XCTAssertGreaterThanOrEqual(surface.putWallStrike, minK)
+        XCTAssertLessThanOrEqual(surface.putWallStrike, maxK)
+        XCTAssertGreaterThanOrEqual(surface.gammaFlipStrike, minK)
+        XCTAssertLessThanOrEqual(surface.gammaFlipStrike, maxK)
+        XCTAssertTrue(surface.totalNetGEXMillions.isFinite)
+        XCTAssertGreaterThan(surface.putCallOIRatio, 0.0)
+        XCTAssertGreaterThan(surface.atmIVPct, 30.0)
+        XCTAssertLessThan(surface.atmIVPct, 120.0)
+        XCTAssertGreaterThan(surface.skew25DeltaPct, 0.0)
+    }
+
+    func testOptionChainSurfaceSingleExpiryNVDAAndSPY() throws {
+        for sym in ["NVDA", "SPY"] {
+            let spot = EmbeddedOptionBaseline.referenceSpotPrice(for: sym)
+            let fullChain = EmbeddedOptionBaseline.sampleOptionChain(for: sym)
+            let zeroDTE = fullChain.filter { $0.expirationISO == "2026-12-18" }
+            let monthly = fullChain.filter { $0.expirationISO == "2027-01-15" }
+
+            for slice in [zeroDTE, monthly] {
+                let surface = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: slice, spot: spot)
+                XCTAssertEqual(surface.strikes.count, 7)
+                XCTAssertTrue(surface.totalNetGEXMillions.isFinite)
+                XCTAssertGreaterThan(surface.atmIVPct, 5.0)
+                XCTAssertLessThanOrEqual(surface.atmIVPct, 300.0)
+                for m in surface.strikes {
+                    XCTAssertEqual(m.id, m.strike)
+                    XCTAssertGreaterThan(m.callOI, 0)
+                    XCTAssertGreaterThan(m.putOI, 0)
+                    XCTAssertTrue(m.netGEXMillions.isFinite)
+                    let cIV = try XCTUnwrap(m.callIV)
+                    let pIV = try XCTUnwrap(m.putIV)
+                    XCTAssertGreaterThan(cIV, 0.0)
+                    XCTAssertLessThanOrEqual(cIV, 300.0)
+                    XCTAssertGreaterThan(pIV, 0.0)
+                    XCTAssertLessThanOrEqual(pIV, 300.0)
+                }
+            }
+        }
+    }
+
+    func testOptionChainSurfaceExactMaxPainCalculation() {
+        let centered = [
+            makeSyntheticChainItem(strike: 90.0, isCall: true, openInterest: 200),
+            makeSyntheticChainItem(strike: 90.0, isCall: false, openInterest: 200),
+            makeSyntheticChainItem(strike: 100.0, isCall: true, openInterest: 5_000),
+            makeSyntheticChainItem(strike: 100.0, isCall: false, openInterest: 5_000),
+            makeSyntheticChainItem(strike: 110.0, isCall: true, openInterest: 200),
+            makeSyntheticChainItem(strike: 110.0, isCall: false, openInterest: 200)
+        ]
+        let centeredSurface = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: centered, spot: 100.0)
+        XCTAssertEqual(centeredSurface.maxPainStrike, 100.0, accuracy: 1e-6)
+
+        let shiftedUp = [
+            makeSyntheticChainItem(strike: 90.0, isCall: true, openInterest: 100),
+            makeSyntheticChainItem(strike: 90.0, isCall: false, openInterest: 100),
+            makeSyntheticChainItem(strike: 100.0, isCall: true, openInterest: 200),
+            makeSyntheticChainItem(strike: 100.0, isCall: false, openInterest: 200),
+            makeSyntheticChainItem(strike: 110.0, isCall: true, openInterest: 8_000),
+            makeSyntheticChainItem(strike: 110.0, isCall: false, openInterest: 8_000)
+        ]
+        let shiftedSurface = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: shiftedUp, spot: 100.0)
+        XCTAssertEqual(shiftedSurface.maxPainStrike, 110.0, accuracy: 1e-6)
+    }
+
+    func testOptionChainSurfaceMaxPainAsymmetricCallHeavyShiftsLower() {
+        let callHeavyLow = [
+            makeSyntheticChainItem(strike: 95.0, isCall: true, openInterest: 20_000),
+            makeSyntheticChainItem(strike: 95.0, isCall: false, openInterest: 100),
+            makeSyntheticChainItem(strike: 100.0, isCall: true, openInterest: 500),
+            makeSyntheticChainItem(strike: 100.0, isCall: false, openInterest: 100),
+            makeSyntheticChainItem(strike: 110.0, isCall: true, openInterest: 500),
+            makeSyntheticChainItem(strike: 110.0, isCall: false, openInterest: 100)
+        ]
+        let surface = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: callHeavyLow, spot: 102.0)
+        XCTAssertEqual(surface.maxPainStrike, 95.0, accuracy: 1e-6)
+    }
+
+    func testOptionChainSurfaceCallWallAndPutWallExactDetection() {
+        let chain = [
+            makeSyntheticChainItem(strike: 90.0, isCall: true, openInterest: 1_000),
+            makeSyntheticChainItem(strike: 90.0, isCall: false, openInterest: 4_000),
+            makeSyntheticChainItem(strike: 95.0, isCall: true, openInterest: 2_000),
+            makeSyntheticChainItem(strike: 95.0, isCall: false, openInterest: 22_000),
+            makeSyntheticChainItem(strike: 100.0, isCall: true, openInterest: 5_000),
+            makeSyntheticChainItem(strike: 100.0, isCall: false, openInterest: 8_000),
+            makeSyntheticChainItem(strike: 105.0, isCall: true, openInterest: 6_000),
+            makeSyntheticChainItem(strike: 105.0, isCall: false, openInterest: 3_000),
+            makeSyntheticChainItem(strike: 110.0, isCall: true, openInterest: 18_000),
+            makeSyntheticChainItem(strike: 110.0, isCall: false, openInterest: 1_000)
+        ]
+        let surface = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: chain, spot: 100.0)
+        XCTAssertEqual(surface.callWallStrike, 110.0, accuracy: 1e-6)
+        XCTAssertEqual(surface.putWallStrike, 95.0, accuracy: 1e-6)
+        // Total Put OI = 38,000; Total Call OI = 32,000 -> ratio = 1.1875
+        XCTAssertEqual(surface.putCallOIRatio, 38_000.0 / 32_000.0, accuracy: 1e-6)
+    }
+
+    func testOptionChainSurfaceNetGEXExactSignAndDollarMillionsFormula() throws {
+        // spot = 100 -> 100 * spot^2 * 0.01 / 1e6 = 0.01
+        // K=90 Put: -0.04 * 10_000 * 0.01 = -4.0M
+        // K=100 Call: +0.05 * 10_000 * 0.01 = +5.0M; Put: -0.05 * 6_000 * 0.01 = -3.0M -> Net = +2.0M
+        let chain = [
+            makeSyntheticChainItem(strike: 90.0, isCall: false, openInterest: 10_000, gamma: 0.04),
+            makeSyntheticChainItem(strike: 100.0, isCall: true, openInterest: 10_000, gamma: 0.05),
+            makeSyntheticChainItem(strike: 100.0, isCall: false, openInterest: 6_000, gamma: 0.05)
+        ]
+        let surface = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: chain, spot: 100.0)
+        XCTAssertEqual(surface.strikes.count, 2)
+        let k90 = try XCTUnwrap(surface.strikes.first(where: { $0.strike == 90.0 }))
+        let k100 = try XCTUnwrap(surface.strikes.first(where: { $0.strike == 100.0 }))
+
+        XCTAssertEqual(k90.netGEXMillions, -4.0, accuracy: 1e-6)
+        XCTAssertEqual(k100.netGEXMillions, 2.0, accuracy: 1e-6)
+        XCTAssertEqual(surface.totalNetGEXMillions, -2.0, accuracy: 1e-6)
+        XCTAssertEqual(surface.gammaFlipStrike, 90.0 + (4.0 / 6.0) * 10.0, accuracy: 1e-4)
+    }
+
+    func testOptionChainSurfaceGammaFlipExactLinearInterpolation() {
+        // K=90: -6.0M, K=100: -2.0M, K=110: +6.0M -> crosses at 100 + (2 / 8) * 10 = 102.5
+        let chain = [
+            makeSyntheticChainItem(strike: 90.0, isCall: false, openInterest: 10_000, gamma: 0.06),
+            makeSyntheticChainItem(strike: 100.0, isCall: false, openInterest: 10_000, gamma: 0.02),
+            makeSyntheticChainItem(strike: 110.0, isCall: true, openInterest: 10_000, gamma: 0.06)
+        ]
+        let surface = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: chain, spot: 100.0)
+        XCTAssertEqual(surface.gammaFlipStrike, 102.5, accuracy: 1e-4)
+        XCTAssertGreaterThanOrEqual(surface.gammaFlipStrike, 90.0)
+        XCTAssertLessThanOrEqual(surface.gammaFlipStrike, 110.0)
+    }
+
+    func testOptionChainSurfaceGammaFlipAllPositiveAndAllNegativeClamped() {
+        let allCalls = [
+            makeSyntheticChainItem(strike: 90.0, isCall: true, openInterest: 8_000, gamma: 0.05),
+            makeSyntheticChainItem(strike: 100.0, isCall: true, openInterest: 2_000, gamma: 0.05),
+            makeSyntheticChainItem(strike: 110.0, isCall: true, openInterest: 9_000, gamma: 0.05)
+        ]
+        let posSurface = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: allCalls, spot: 100.0)
+        XCTAssertGreaterThan(posSurface.totalNetGEXMillions, 0.0)
+        XCTAssertEqual(posSurface.gammaFlipStrike, 100.0, accuracy: 1e-6)
+
+        let allPuts = [
+            makeSyntheticChainItem(strike: 90.0, isCall: false, openInterest: 9_000, gamma: 0.05),
+            makeSyntheticChainItem(strike: 100.0, isCall: false, openInterest: 7_000, gamma: 0.05),
+            makeSyntheticChainItem(strike: 110.0, isCall: false, openInterest: 1_500, gamma: 0.05)
+        ]
+        let negSurface = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: allPuts, spot: 100.0)
+        XCTAssertLessThan(negSurface.totalNetGEXMillions, 0.0)
+        XCTAssertEqual(negSurface.gammaFlipStrike, 110.0, accuracy: 1e-6)
+        XCTAssertGreaterThanOrEqual(negSurface.gammaFlipStrike, 90.0)
+        XCTAssertLessThanOrEqual(negSurface.gammaFlipStrike, 110.0)
+    }
+
+    func testOptionChainSurfaceGammaFlipExactZeroMiddleStrike() {
+        let chain = [
+            makeSyntheticChainItem(strike: 90.0, isCall: false, openInterest: 10_000, gamma: 0.05),
+            makeSyntheticChainItem(strike: 100.0, isCall: true, openInterest: 5_000, gamma: 0.04),
+            makeSyntheticChainItem(strike: 100.0, isCall: false, openInterest: 5_000, gamma: 0.04),
+            makeSyntheticChainItem(strike: 110.0, isCall: true, openInterest: 10_000, gamma: 0.05)
+        ]
+        let surface = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: chain, spot: 100.0)
+        XCTAssertEqual(surface.gammaFlipStrike, 100.0, accuracy: 1e-6)
+        XCTAssertEqual(surface.totalNetGEXMillions, 0.0, accuracy: 1e-6)
+    }
+
+    func testOptionChainSurfaceATMIVAndDecimalVsPercentageNormalization() throws {
+        let chain = [
+            makeSyntheticChainItem(strike: 95.0, isCall: false, impliedVol: 0.50),
+            makeSyntheticChainItem(strike: 100.0, isCall: true, impliedVol: 0.425),
+            makeSyntheticChainItem(strike: 100.0, isCall: false, impliedVol: 47.5),
+            makeSyntheticChainItem(strike: 110.0, isCall: true, impliedVol: 4.5) // 450% -> clamped to 300%
+        ]
+        let surface = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: chain, spot: 100.2)
+        let k100 = try XCTUnwrap(surface.strikes.first(where: { $0.strike == 100.0 }))
+        let k110 = try XCTUnwrap(surface.strikes.first(where: { $0.strike == 110.0 }))
+
+        XCTAssertEqual(try XCTUnwrap(k100.callIV), 42.5, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(k100.putIV), 47.5, accuracy: 1e-6)
+        XCTAssertEqual(surface.atmIVPct, 45.0, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(k110.callIV), 300.0, accuracy: 1e-6)
+    }
+
+    func testOptionChainSurfaceSkew25DeltaPositiveAndNegativeSkew() {
+        let putSkewChain = [
+            makeSyntheticChainItem(strike: 85.0, isCall: false, impliedVol: 0.60, delta: -0.08),
+            makeSyntheticChainItem(strike: 95.0, isCall: false, impliedVol: 0.46, delta: -0.25),
+            makeSyntheticChainItem(strike: 100.0, isCall: true, impliedVol: 0.41, delta: 0.50),
+            makeSyntheticChainItem(strike: 105.0, isCall: true, impliedVol: 0.38, delta: 0.25),
+            makeSyntheticChainItem(strike: 115.0, isCall: true, impliedVol: 0.35, delta: 0.09)
+        ]
+        let posSkew = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: putSkewChain, spot: 100.0)
+        XCTAssertEqual(posSkew.skew25DeltaPct, 8.0, accuracy: 1e-4)
+
+        let callSkewChain = [
+            makeSyntheticChainItem(strike: 95.0, isCall: false, impliedVol: 0.36, delta: -0.24),
+            makeSyntheticChainItem(strike: 105.0, isCall: true, impliedVol: 0.43, delta: 0.26)
+        ]
+        let negSkew = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: callSkewChain, spot: 100.0)
+        XCTAssertEqual(negSkew.skew25DeltaPct, -7.0, accuracy: 1e-4)
+    }
+
+    func testOptionChainSurfaceSkewFallbackWithoutDeltaUsesMoneyness() {
+        let noDeltaChain = [
+            makeSyntheticChainItem(strike: 80.0, isCall: false, impliedVol: 0.65, delta: 0.0),
+            makeSyntheticChainItem(strike: 95.0, isCall: false, impliedVol: 0.45, delta: 0.0),
+            makeSyntheticChainItem(strike: 105.0, isCall: true, impliedVol: 0.40, delta: 0.0),
+            makeSyntheticChainItem(strike: 120.0, isCall: true, impliedVol: 0.55, delta: 0.0)
+        ]
+        let surface = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: noDeltaChain, spot: 100.0)
+        // Selects 95P (closest to 95) and 105C (closest to 105) -> 45% - 40% = +5.0 pts
+        XCTAssertEqual(surface.skew25DeltaPct, 5.0, accuracy: 1e-4)
+    }
+
+    func testOptionChainSurfaceAggregatesMultipleExpirationsPerStrike() throws {
+        let multiExp = [
+            makeSyntheticChainItem(strike: 140.0, isCall: true, openInterest: 1_000, impliedVol: 0.40, gamma: 0.05, expirationISO: "2026-12-18", underlyingPrice: 140.0),
+            makeSyntheticChainItem(strike: 140.0, isCall: true, openInterest: 3_000, impliedVol: 0.60, gamma: 0.02, expirationISO: "2027-01-15", underlyingPrice: 140.0)
+        ]
+        let surface = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: multiExp, spot: 140.0)
+        XCTAssertEqual(surface.strikes.count, 1)
+        let row = try XCTUnwrap(surface.strikes.first)
+        XCTAssertEqual(row.callOI, 4_000)
+        XCTAssertEqual(try XCTUnwrap(row.callIV), 55.0, accuracy: 1e-6)
+        let expectedGEX = (0.05 * 1_000.0 + 0.02 * 3_000.0) * (140.0 * 140.0 / 1_000_000.0)
+        XCTAssertEqual(row.netGEXMillions, expectedGEX, accuracy: 1e-6)
+    }
+
+    func testOptionChainSurfaceEmptyChainReturnsSafeZeroedResult() {
+        let empty = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: [], spot: 140.0)
+        XCTAssertTrue(empty.strikes.isEmpty)
+        XCTAssertEqual(empty.maxPainStrike, 140.0, accuracy: 1e-6)
+        XCTAssertEqual(empty.callWallStrike, 140.0, accuracy: 1e-6)
+        XCTAssertEqual(empty.putWallStrike, 140.0, accuracy: 1e-6)
+        XCTAssertEqual(empty.gammaFlipStrike, 140.0, accuracy: 1e-6)
+        XCTAssertEqual(empty.totalNetGEXMillions, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(empty.putCallOIRatio, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(empty.atmIVPct, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(empty.skew25DeltaPct, 0.0, accuracy: 1e-9)
+
+        let nanSpot = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: [], spot: .nan)
+        XCTAssertTrue(nanSpot.maxPainStrike.isFinite)
+        XCTAssertEqual(nanSpot.maxPainStrike, 0.0, accuracy: 1e-9)
+    }
+
+    func testOptionChainSurfaceNaNInfinityAndNegativeInputsSafety() {
+        let malformed = [
+            makeSyntheticChainItem(strike: .nan, isCall: true, openInterest: 500, impliedVol: .nan, delta: .nan, gamma: .infinity),
+            makeSyntheticChainItem(strike: -10.0, isCall: false, openInterest: -100, impliedVol: -0.2, delta: .infinity, gamma: .nan),
+            makeSyntheticChainItem(strike: 100.0, isCall: true, openInterest: -50, impliedVol: .nan, delta: .nan, gamma: .nan, underlyingPrice: .nan),
+            makeSyntheticChainItem(strike: 100.0, isCall: false, openInterest: 2_000, impliedVol: .infinity, delta: -.infinity, gamma: -.infinity, underlyingPrice: 100.0)
+        ]
+        let surface = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: malformed, spot: .nan)
+        XCTAssertEqual(surface.strikes.count, 1)
+        XCTAssertTrue(surface.maxPainStrike.isFinite)
+        XCTAssertTrue(surface.callWallStrike.isFinite)
+        XCTAssertTrue(surface.putWallStrike.isFinite)
+        XCTAssertTrue(surface.gammaFlipStrike.isFinite)
+        XCTAssertTrue(surface.totalNetGEXMillions.isFinite)
+        XCTAssertTrue(surface.putCallOIRatio.isFinite)
+        XCTAssertTrue(surface.atmIVPct.isFinite)
+        XCTAssertTrue(surface.skew25DeltaPct.isFinite)
+        for m in surface.strikes {
+            XCTAssertGreaterThanOrEqual(m.callOI, 0)
+            XCTAssertGreaterThanOrEqual(m.putOI, 0)
+            XCTAssertTrue(m.netGEXMillions.isFinite)
+            XCTAssertNil(m.callIV)
+            XCTAssertNil(m.putIV)
+        }
+    }
+
+    func testOptionChainSurfaceCodableEquatableAndSingleStrikeEdgeCase() throws {
+        let single = [
+            makeSyntheticChainItem(strike: 150.0, isCall: true, openInterest: 4_000, impliedVol: 0.44, delta: 0.52, gamma: 0.03, underlyingPrice: 150.0),
+            makeSyntheticChainItem(strike: 150.0, isCall: false, openInterest: 2_000, impliedVol: 0.46, delta: -0.48, gamma: 0.03, underlyingPrice: 150.0)
+        ]
+        let surface = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: single, spot: 150.0)
+        XCTAssertEqual(surface.strikes.count, 1)
+        XCTAssertEqual(surface.maxPainStrike, 150.0, accuracy: 1e-6)
+        XCTAssertEqual(surface.callWallStrike, 150.0, accuracy: 1e-6)
+        XCTAssertEqual(surface.putWallStrike, 150.0, accuracy: 1e-6)
+        XCTAssertEqual(surface.gammaFlipStrike, 150.0, accuracy: 1e-6)
+        XCTAssertEqual(surface.putCallOIRatio, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(surface.atmIVPct, 45.0, accuracy: 1e-6)
+        XCTAssertEqual(surface.skew25DeltaPct, 0.0, accuracy: 1e-6)
+
+        let data = try JSONEncoder().encode(surface)
+        let decoded = try JSONDecoder().decode(OptionChainSurfaceResult.self, from: data)
+        XCTAssertEqual(decoded, surface)
+    }
+
+    // MARK: 9B. Payoff Curve With Scenario (IV Shift & T+N Time Decay)
+
+    func testPayoffCurveWithScenarioZeroShiftMatchesBaselineCurve() {
+        let legs = [
+            OptionPayoffLeg(isCall: true, isLong: true, strike: 100.0, premium: 5.5, contracts: 1, impliedVol: 0.40, dteDays: 30.0),
+            OptionPayoffLeg(isCall: true, isLong: false, strike: 110.0, premium: 2.0, contracts: 1, impliedVol: 0.38, dteDays: 30.0)
+        ]
+        let base = OptionAnalyticsEngine.payoffCurve(legs: legs, spot: 100.0, steps: 64, rate: 0.042)
+        let scen = OptionAnalyticsEngine.payoffCurveWithScenario(legs: legs, spot: 100.0, ivShiftPct: 0.0, daysElapsed: 0.0, steps: 64, rate: 0.042)
+
+        XCTAssertEqual(scen.points.count, base.points.count)
+        XCTAssertEqual(scen.breakEvens.count, base.breakEvens.count)
+        XCTAssertEqual(scen.maxProfit, base.maxProfit, accuracy: 1e-6)
+        XCTAssertEqual(scen.maxLoss, base.maxLoss, accuracy: 1e-6)
+        XCTAssertEqual(scen.netDelta, base.netDelta, accuracy: 1e-6)
+        XCTAssertEqual(scen.netGamma, base.netGamma, accuracy: 1e-6)
+        XCTAssertEqual(scen.netThetaDaily, base.netThetaDaily, accuracy: 1e-6)
+        XCTAssertEqual(scen.netVega, base.netVega, accuracy: 1e-6)
+        for idx in 0..<base.points.count {
+            XCTAssertEqual(scen.points[idx].expirationPnL, base.points[idx].expirationPnL, accuracy: 1e-6)
+            XCTAssertEqual(scen.points[idx].currentPnL, base.points[idx].currentPnL, accuracy: 1e-6)
+        }
+    }
+
+    func testPayoffCurveWithScenarioIVCrushLowersLongStraddleCurrentPnL() throws {
+        let straddle = [
+            OptionPayoffLeg(isCall: true, isLong: true, strike: 100.0, premium: 6.5, contracts: 1, impliedVol: 0.50, dteDays: 30.0),
+            OptionPayoffLeg(isCall: false, isLong: true, strike: 100.0, premium: 6.5, contracts: 1, impliedVol: 0.50, dteDays: 30.0)
+        ]
+        let base = OptionAnalyticsEngine.payoffCurveWithScenario(legs: straddle, spot: 100.0, ivShiftPct: 0.0, daysElapsed: 0.0, steps: 65)
+        let crush = OptionAnalyticsEngine.payoffCurveWithScenario(legs: straddle, spot: 100.0, ivShiftPct: -20.0, daysElapsed: 0.0, steps: 65)
+        let spike = OptionAnalyticsEngine.payoffCurveWithScenario(legs: straddle, spot: 100.0, ivShiftPct: 20.0, daysElapsed: 0.0, steps: 65)
+
+        let atmIdx = try XCTUnwrap(base.points.indices.min(by: { abs(base.points[$0].underlyingPrice - 100.0) < abs(base.points[$1].underlyingPrice - 100.0) }))
+        XCTAssertLessThan(crush.points[atmIdx].currentPnL, base.points[atmIdx].currentPnL - 100.0)
+        XCTAssertGreaterThan(spike.points[atmIdx].currentPnL, base.points[atmIdx].currentPnL + 100.0)
+    }
+
+    func testPayoffCurveWithScenarioIVExpansionHurtsShortIronCondor() throws {
+        let condor = [
+            OptionPayoffLeg(isCall: false, isLong: true, strike: 85.0, premium: 1.0, contracts: 1, impliedVol: 0.35, dteDays: 28.0),
+            OptionPayoffLeg(isCall: false, isLong: false, strike: 92.0, premium: 2.6, contracts: 1, impliedVol: 0.35, dteDays: 28.0),
+            OptionPayoffLeg(isCall: true, isLong: false, strike: 108.0, premium: 2.6, contracts: 1, impliedVol: 0.35, dteDays: 28.0),
+            OptionPayoffLeg(isCall: true, isLong: true, strike: 115.0, premium: 1.0, contracts: 1, impliedVol: 0.35, dteDays: 28.0)
+        ]
+        let base = OptionAnalyticsEngine.payoffCurveWithScenario(legs: condor, spot: 100.0, ivShiftPct: 0.0, daysElapsed: 0.0, steps: 65)
+        let ivUp = OptionAnalyticsEngine.payoffCurveWithScenario(legs: condor, spot: 100.0, ivShiftPct: 25.0, daysElapsed: 0.0, steps: 65)
+        let ivDown = OptionAnalyticsEngine.payoffCurveWithScenario(legs: condor, spot: 100.0, ivShiftPct: -20.0, daysElapsed: 0.0, steps: 65)
+
+        let atmIdx = try XCTUnwrap(base.points.indices.min(by: { abs(base.points[$0].underlyingPrice - 100.0) < abs(base.points[$1].underlyingPrice - 100.0) }))
+        XCTAssertLessThan(ivUp.points[atmIdx].currentPnL, base.points[atmIdx].currentPnL)
+        XCTAssertGreaterThan(ivDown.points[atmIdx].currentPnL, base.points[atmIdx].currentPnL)
+    }
+
+    func testPayoffCurveWithScenarioExpirationCurveStrictlyInvariant() {
+        let legs = [
+            OptionPayoffLeg(isCall: true, isLong: true, strike: 100.0, premium: 6.0, contracts: 2, impliedVol: 0.45, dteDays: 30.0),
+            OptionPayoffLeg(isCall: false, isLong: true, strike: 100.0, premium: 6.0, contracts: 2, impliedVol: 0.45, dteDays: 30.0)
+        ]
+        let reference = OptionAnalyticsEngine.payoffCurveWithScenario(legs: legs, spot: 100.0, ivShiftPct: 0.0, daysElapsed: 0.0, steps: 64)
+        let scenarios: [(ivShift: Double, elapsed: Double)] = [
+            (-30.0, 0.0),
+            (40.0, 0.0),
+            (0.0, 15.0),
+            (-25.0, 30.0),
+            (35.0, 45.0)
+        ]
+        for s in scenarios {
+            let res = OptionAnalyticsEngine.payoffCurveWithScenario(legs: legs, spot: 100.0, ivShiftPct: s.ivShift, daysElapsed: s.elapsed, steps: 64)
+            XCTAssertEqual(res.points.count, reference.points.count)
+            XCTAssertEqual(res.maxProfit, reference.maxProfit, accuracy: 1e-6)
+            XCTAssertEqual(res.maxLoss, reference.maxLoss, accuracy: 1e-6)
+            XCTAssertEqual(res.netDebitOrCredit, reference.netDebitOrCredit, accuracy: 1e-6)
+            XCTAssertEqual(res.breakEvens.count, reference.breakEvens.count)
+            for idx in 0..<reference.points.count {
+                XCTAssertEqual(res.points[idx].underlyingPrice, reference.points[idx].underlyingPrice, accuracy: 1e-6)
+                XCTAssertEqual(res.points[idx].expirationPnL, reference.points[idx].expirationPnL, accuracy: 1e-6)
+            }
+        }
+    }
+
+    func testPayoffCurveWithScenarioTimeDecayApproachesExpirationAtFullDTE() throws {
+        let straddle = [
+            OptionPayoffLeg(isCall: true, isLong: true, strike: 100.0, premium: 6.0, contracts: 1, impliedVol: 0.45, dteDays: 30.0),
+            OptionPayoffLeg(isCall: false, isLong: true, strike: 100.0, premium: 6.0, contracts: 1, impliedVol: 0.45, dteDays: 30.0)
+        ]
+        let d0 = OptionAnalyticsEngine.payoffCurveWithScenario(legs: straddle, spot: 100.0, ivShiftPct: 0.0, daysElapsed: 0.0, steps: 41)
+        let d10 = OptionAnalyticsEngine.payoffCurveWithScenario(legs: straddle, spot: 100.0, ivShiftPct: 0.0, daysElapsed: 10.0, steps: 41)
+        let d20 = OptionAnalyticsEngine.payoffCurveWithScenario(legs: straddle, spot: 100.0, ivShiftPct: 0.0, daysElapsed: 20.0, steps: 41)
+        let d30 = OptionAnalyticsEngine.payoffCurveWithScenario(legs: straddle, spot: 100.0, ivShiftPct: 0.0, daysElapsed: 30.0, steps: 41)
+        let d45 = OptionAnalyticsEngine.payoffCurveWithScenario(legs: straddle, spot: 100.0, ivShiftPct: 0.0, daysElapsed: 45.0, steps: 41)
+
+        let atmIdx = try XCTUnwrap(d0.points.indices.min(by: { abs(d0.points[$0].underlyingPrice - 100.0) < abs(d0.points[$1].underlyingPrice - 100.0) }))
+        XCTAssertGreaterThan(d0.points[atmIdx].currentPnL, d10.points[atmIdx].currentPnL)
+        XCTAssertGreaterThan(d10.points[atmIdx].currentPnL, d20.points[atmIdx].currentPnL)
+        XCTAssertGreaterThan(d20.points[atmIdx].currentPnL, d30.points[atmIdx].currentPnL)
+
+        for pt in d30.points {
+            XCTAssertEqual(pt.currentPnL, pt.expirationPnL, accuracy: 1e-4)
+        }
+        for pt in d45.points {
+            XCTAssertEqual(pt.currentPnL, pt.expirationPnL, accuracy: 1e-4)
+        }
+        XCTAssertEqual(d30.netGamma, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(d30.netThetaDaily, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(d30.netVega, 0.0, accuracy: 1e-9)
+    }
+
+    func testPayoffCurveWithScenarioMixedDTELegsPartialExpiry() {
+        let calendarSpread = [
+            OptionPayoffLeg(isCall: true, isLong: false, strike: 100.0, premium: 2.5, contracts: 1, impliedVol: 0.40, dteDays: 7.0),
+            OptionPayoffLeg(isCall: true, isLong: true, strike: 100.0, premium: 5.5, contracts: 1, impliedVol: 0.40, dteDays: 35.0)
+        ]
+        let atFrontExpiry = OptionAnalyticsEngine.payoffCurveWithScenario(legs: calendarSpread, spot: 100.0, ivShiftPct: 0.0, daysElapsed: 7.0, steps: 51)
+        XCTAssertEqual(atFrontExpiry.points.count, 51)
+        XCTAssertTrue(atFrontExpiry.points.allSatisfy { $0.currentPnL.isFinite && $0.expirationPnL.isFinite })
+        // Front short leg expired; back long leg still holds 28D positive vega & gamma
+        XCTAssertGreaterThan(atFrontExpiry.netVega, 0.0)
+        XCTAssertGreaterThan(atFrontExpiry.netGamma, 0.0)
+    }
+
+    func testPayoffCurveWithScenarioIVFloorClampedAt5Pct() {
+        let call = [
+            OptionPayoffLeg(isCall: true, isLong: true, strike: 100.0, premium: 4.0, contracts: 1, impliedVol: 0.25, dteDays: 21.0)
+        ]
+        let extremeCrush = OptionAnalyticsEngine.payoffCurveWithScenario(legs: call, spot: 100.0, ivShiftPct: -95.0, daysElapsed: 0.0, steps: 41)
+        let exactFloor = OptionAnalyticsEngine.payoffCurveWithScenario(legs: call, spot: 100.0, ivShiftPct: -20.0, daysElapsed: 0.0, steps: 41)
+
+        XCTAssertEqual(extremeCrush.netDelta, exactFloor.netDelta, accuracy: 1e-6)
+        XCTAssertEqual(extremeCrush.netVega, exactFloor.netVega, accuracy: 1e-6)
+        XCTAssertTrue(extremeCrush.points.allSatisfy { $0.currentPnL.isFinite })
+    }
+
+    func testPayoffCurveWithScenarioNetGreeksRespondToIVAndTime() {
+        let atmCall = [
+            OptionPayoffLeg(isCall: true, isLong: true, strike: 100.0, premium: 4.5, contracts: 1, impliedVol: 0.35, dteDays: 30.0)
+        ]
+        let far = OptionAnalyticsEngine.payoffCurveWithScenario(legs: atmCall, spot: 100.0, ivShiftPct: 0.0, daysElapsed: 0.0, steps: 41)
+        let near = OptionAnalyticsEngine.payoffCurveWithScenario(legs: atmCall, spot: 100.0, ivShiftPct: 0.0, daysElapsed: 25.0, steps: 41)
+
+        // Classic Black-Scholes ATM behavior approaching expiry: gamma rises, vega shrinks, theta burn accelerates
+        XCTAssertGreaterThan(near.netGamma, far.netGamma)
+        XCTAssertLessThan(near.netVega, far.netVega)
+        XCTAssertLessThan(near.netThetaDaily, far.netThetaDaily)
+    }
+
+    func testPayoffCurveWithScenarioEmptyLegsAndNaNInputsSafety() {
+        let empty = OptionAnalyticsEngine.payoffCurveWithScenario(legs: [], spot: 100.0, ivShiftPct: -15.0, daysElapsed: 5.0)
+        XCTAssertTrue(empty.points.isEmpty)
+        XCTAssertEqual(empty.maxProfit, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(empty.netDelta, 0.0, accuracy: 1e-9)
+
+        let badLeg = [
+            OptionPayoffLeg(isCall: true, isLong: true, strike: .nan, premium: .infinity, contracts: 0, impliedVol: .nan, dteDays: .nan)
+        ]
+        let safe = OptionAnalyticsEngine.payoffCurveWithScenario(
+            legs: badLeg,
+            spot: .nan,
+            ivShiftPct: .nan,
+            daysElapsed: -.infinity,
+            steps: 31,
+            rate: .infinity
+        )
+        XCTAssertEqual(safe.points.count, 31)
+        XCTAssertTrue(safe.maxProfit.isFinite && safe.maxLoss.isFinite)
+        XCTAssertTrue(safe.netDelta.isFinite && safe.netGamma.isFinite && safe.netThetaDaily.isFinite && safe.netVega.isFinite)
+        XCTAssertTrue(safe.points.allSatisfy { $0.underlyingPrice.isFinite && $0.expirationPnL.isFinite && $0.currentPnL.isFinite })
+    }
+
+    func testPayoffCurveWithScenarioDefaultSteps64AndClampedStepBounds() {
+        let leg = [OptionPayoffLeg(isCall: true, isLong: true, strike: 100.0, premium: 4.0, contracts: 1, impliedVol: 0.35, dteDays: 14.0)]
+        let defaultSteps = OptionAnalyticsEngine.payoffCurveWithScenario(legs: leg, spot: 100.0, ivShiftPct: 0.0, daysElapsed: 0.0)
+        let tooLow = OptionAnalyticsEngine.payoffCurveWithScenario(legs: leg, spot: 100.0, ivShiftPct: 0.0, daysElapsed: 0.0, steps: 2)
+        let tooHigh = OptionAnalyticsEngine.payoffCurveWithScenario(legs: leg, spot: 100.0, ivShiftPct: 0.0, daysElapsed: 0.0, steps: 999)
+
+        XCTAssertEqual(defaultSteps.points.count, 64)
+        XCTAssertEqual(tooLow.points.count, 11)
+        XCTAssertEqual(tooHigh.points.count, 201)
+    }
+
+    // MARK: 9C. Single-Symbol Monograph Share Card Renderer (`OptionReportRenderer.renderSymbolCardPNG`)
+
+    func testRendererSymbolCardPNGValidLargePNGZH() throws {
+        let snap = EmbeddedOptionBaseline.defaultSnapshot()
+        let nvda = try XCTUnwrap(snap.row(for: "NVDA"))
+        let pngData = OptionReportRenderer.renderSymbolCardPNG(
+            row: nvda,
+            snapshot: snap,
+            language: .zhHans,
+            watermark: true
+        )
+        XCTAssertGreaterThan(pngData.count, 10_000)
+        let pngMagic: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+        XCTAssertEqual(Array(pngData.prefix(8)), pngMagic)
+
+        let image = try XCTUnwrap(UIImage(data: pngData))
+        XCTAssertEqual(image.size.width * image.scale, 1080.0, accuracy: 2.0)
+        XCTAssertEqual(image.size.height * image.scale, 1350.0, accuracy: 2.0)
+    }
+
+    func testRendererSymbolCardPNGValidLargePNGENNoWatermark() throws {
+        let snap = EmbeddedOptionBaseline.defaultSnapshot()
+        let spy = try XCTUnwrap(snap.row(for: "SPY"))
+        let pngData = OptionReportRenderer.renderSymbolCardPNG(
+            row: spy,
+            snapshot: snap,
+            language: .en,
+            watermark: false
+        )
+        XCTAssertGreaterThan(pngData.count, 10_000)
+        let pngMagic: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+        XCTAssertEqual(Array(pngData.prefix(8)), pngMagic)
+        XCTAssertNotNil(UIImage(data: pngData))
+    }
+
+    func testRendererSymbolCardPNGAsyncWithCustomNoteAndETFLane() async throws {
+        let snap = EmbeddedOptionBaseline.defaultSnapshot()
+        let xle = try XCTUnwrap(snap.row(for: "XLE"))
+        let pngData = await OptionReportRenderer.renderSymbolCardPNGAsync(
+            row: xle,
+            snapshot: snap,
+            language: .en,
+            watermark: true,
+            customNote: "Energy call sweep +1,790% premium surge",
+            scale: 1.0
+        )
+        XCTAssertGreaterThan(pngData.count, 10_000)
+        let pngMagic: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+        XCTAssertEqual(Array(pngData.prefix(8)), pngMagic)
+        XCTAssertNotNil(UIImage(data: pngData))
+    }
+
+    func testRendererSymbolCardPNGHandlesNaNRowFieldsSafely() throws {
+        let snap = EmbeddedOptionBaseline.defaultSnapshot()
+        let broken = makeSyntheticRow(
+            symbol: "EDGE",
+            lane: .singleStock,
+            volumeTenK: .nan,
+            premiumMillions: .infinity,
+            cpRatio: .nan,
+            leapCPRatio: -.infinity,
+            volDelta20DPct: .nan,
+            premDelta20DPct: .infinity,
+            sparkline60D: [],
+            intraday13Slots: []
+        )
+        let pngData = OptionReportRenderer.renderSymbolCardPNG(
+            row: broken,
+            snapshot: snap,
+            language: .zhHans,
+            watermark: true,
+            customNote: "Edge-case resilience check",
+            scale: 1.0
+        )
+        XCTAssertGreaterThan(pngData.count, 10_000)
+        let pngMagic: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+        XCTAssertEqual(Array(pngData.prefix(8)), pngMagic)
+        XCTAssertNotNil(UIImage(data: pngData))
+    }
+
+    // MARK: 9D. Wave B (v1.04–v1.06) Changelog & ViewModel Surface Integration
+
+    func testDefaultChangelogV106SevenEntriesNewestFirstBilingual() throws {
+        let log = EmbeddedOptionBaseline.defaultChangelog()
+        XCTAssertEqual(log.count, 7)
+        XCTAssertEqual(log.map(\.version), ["1.06", "1.05", "1.04", "1.03", "1.02", "1.01", "1.00"])
+        XCTAssertEqual(log.map(\.id), ["v1.06", "v1.05", "v1.04", "v1.03", "v1.02", "v1.01", "v1.00"])
+
+        let v106 = try XCTUnwrap(log.first(where: { $0.version == "1.06" }))
+        let v105 = try XCTUnwrap(log.first(where: { $0.version == "1.05" }))
+        let v104 = try XCTUnwrap(log.first(where: { $0.version == "1.04" }))
+
+        XCTAssertTrue(v106.titleEN.localizedCaseInsensitiveContains("iPad"))
+        XCTAssertTrue(v105.titleEN.localizedCaseInsensitiveContains("Export"))
+        XCTAssertTrue(v104.titleEN.localizedCaseInsensitiveContains("Surface") || v104.titleEN.localizedCaseInsensitiveContains("Payoff"))
+        XCTAssertGreaterThanOrEqual(v106.highlightsEN.count, 3)
+        XCTAssertGreaterThanOrEqual(v105.highlightsZH.count, 3)
+        XCTAssertGreaterThanOrEqual(v104.highlightsZH.count, 3)
+    }
+
+    @MainActor
+    func testViewModelExposesV106ChangelogAndWaveBAnalyticsOnDefaultSymbol() throws {
+        let (vm, suite) = try Self.makeTestViewModel()
+        defer { Self.cleanupDefaults(suite) }
+
+        XCTAssertEqual(vm.changelog.count, 7)
+        XCTAssertEqual(vm.changelog.first?.version, "1.06")
+        XCTAssertEqual(vm.changelog.last?.version, "1.00")
+
+        let chain = vm.optionChain(for: vm.focusedSymbol)
+        let spot = vm.spotPrice(for: vm.focusedSymbol)
+        let surface = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: chain, spot: spot)
+        XCTAssertEqual(surface.strikes.count, 7)
+        XCTAssertTrue(surface.maxPainStrike.isFinite && surface.gammaFlipStrike.isFinite)
+
+        let scenario = OptionAnalyticsEngine.payoffCurveWithScenario(
+            legs: vm.payoffLegs,
+            spot: spot,
+            ivShiftPct: -10.0,
+            daysElapsed: 3.0
+        )
+        XCTAssertEqual(scenario.points.count, 64)
+        XCTAssertTrue(scenario.netDelta.isFinite && scenario.netVega.isFinite)
+    }
 }
+
 
 

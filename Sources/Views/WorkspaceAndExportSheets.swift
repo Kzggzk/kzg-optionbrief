@@ -512,7 +512,7 @@ public struct MassiveSettingsSheet: View {
                         .foregroundStyle(palette.inkPrimary)
                     Spacer()
                     EditorialBadge(
-                        viewModel.changelog.first.map { "v\($0.version)" } ?? "v1.03",
+                        viewModel.changelog.first.map { "v\($0.version)" } ?? "v1.06",
                         tone: .gold,
                         isMonospaced: true
                     )
@@ -556,11 +556,71 @@ public struct MassiveSettingsSheet: View {
     }
 }
 
-// MARK: - 2. ExportStudioSheet (PNG Daily Sheet, 3-Page Vector PDF & Digest Share Studio)
+// MARK: - 2. ExportStudioSheet (Export Studio 2.0 — Daily PNG, 3-Page Vector PDF & 1080×1350 Symbol Card)
 
 private struct ExportSharePayload: Identifiable, Sendable {
     let id = UUID()
     let fileURL: URL
+}
+
+private enum ExportStudioPreviewMode: String, CaseIterable, Identifiable, Sendable {
+    case dailySheet = "sheet"
+    case monographPDF = "pdf"
+    case symbolCard = "card"
+
+    var id: String { rawValue }
+
+    var accessibilityID: String {
+        switch self {
+        case .dailySheet: return "export_preview_sheet"
+        case .monographPDF: return "export_preview_pdf"
+        case .symbolCard: return "export_preview_card"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .dailySheet: return "doc.text.image"
+        case .monographPDF: return "doc.richtext"
+        case .symbolCard: return "photo.artframe"
+        }
+    }
+
+    func title(for language: AppLanguage) -> String {
+        switch self {
+        case .dailySheet: return L10n.t("日报长图", "Daily PNG", language)
+        case .monographPDF: return L10n.t("3页研报", "3-Page PDF", language)
+        case .symbolCard: return L10n.t("标的分享卡", "Symbol Card", language)
+        }
+    }
+}
+
+private enum ExportPDFPreviewPage: Int, CaseIterable, Identifiable, Sendable {
+    case page1 = 1
+    case page2 = 2
+    case page3 = 3
+
+    var id: Int { rawValue }
+
+    var accessibilityID: String {
+        "export_pdf_page_\(rawValue)"
+    }
+
+    func shortTitle(for language: AppLanguage) -> String {
+        switch self {
+        case .page1: return L10n.t("P1 · 总线", "P1 · Tape", language)
+        case .page2: return L10n.t("P2 · 资金流", "P2 · Flow", language)
+        case .page3: return L10n.t("P3 · 轮动", "P3 · Rotation", language)
+        }
+    }
+
+    func fullTitle(for language: AppLanguage) -> String {
+        switch self {
+        case .page1: return L10n.t("第 1 页 · 交易日总线与每日分钟简报", "Page 1 · Session Tape & Daily Sheet", language)
+        case .page2: return L10n.t("第 2 页 · 期权资金流与日内风险雷达", "Page 2 · Options Flow & Intraday Risk Radar", language)
+        case .page3: return L10n.t("第 3 页 · 跨日趋势与四象限轮动分布", "Page 3 · Cross-Day Trends & 4-Quadrant Rotation", language)
+        }
+    }
 }
 
 @MainActor
@@ -570,12 +630,19 @@ public struct ExportStudioSheet: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
+    @State private var previewMode: ExportStudioPreviewMode = .dailySheet
+    @State private var selectedPDFPage: ExportPDFPreviewPage = .page1
+    @State private var selectedCardSymbol: String = "NVDA"
     @State private var exportLanguage: AppLanguage = .zhHans
+    @State private var customBriefingNote: String = ""
     @State private var previewImage: UIImage? = nil
+    @State private var symbolCardPreviewImage: UIImage? = nil
     @State private var isRenderingPreview: Bool = false
+    @State private var isRenderingCardPreview: Bool = false
     @State private var isExporting: Bool = false
     @State private var sharePayload: ExportSharePayload? = nil
     @State private var statusBanner: String? = nil
+    @State private var lastRenderedCardBaseKey: String = ""
 
     public init(viewModel: OptionBriefViewModel) {
         self.viewModel = viewModel
@@ -589,15 +656,71 @@ public struct ExportStudioSheet: View {
         viewModel.language
     }
 
-    private var previewKey: String {
+    private var isExportZH: Bool {
+        exportLanguage == .zhHans
+    }
+
+    private var trimmedCustomNote: String? {
+        let cleaned = customBriefingNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    private var resolvedCardRow: DailyOptionTickerRow {
+        let trimmed = selectedCardSymbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if trimmed.isEmpty == false, let matched = viewModel.snapshot.row(for: trimmed) {
+            return matched
+        }
+        if let focused = viewModel.focusedTickerRow {
+            return focused
+        }
+        if let firstStock = viewModel.snapshot.stockRows.first {
+            return firstStock
+        }
+        if let firstIndex = viewModel.snapshot.indexRows.first {
+            return firstIndex
+        }
+        return EmbeddedOptionBaseline.defaultSnapshot().indexRows[0]
+    }
+
+    private var quickCardSymbols: [String] {
+        var ordered: [String] = []
+        var seen: Set<String> = []
+        var candidates: [String] = [
+            selectedCardSymbol.uppercased(),
+            viewModel.focusedSymbol.uppercased()
+        ]
+        candidates.append(contentsOf: viewModel.snapshot.stockRows.prefix(5).map(\.symbol))
+        candidates.append(contentsOf: viewModel.snapshot.indexRows.prefix(2).map(\.symbol))
+        candidates.append(contentsOf: viewModel.snapshot.etfRows.prefix(2).map(\.symbol))
+        for sym in candidates {
+            let clean = sym.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            guard clean.isEmpty == false, seen.contains(clean) == false else { continue }
+            guard viewModel.snapshot.row(for: clean) != nil else { continue }
+            seen.insert(clean)
+            ordered.append(clean)
+            if ordered.count >= 8 { break }
+        }
+        return ordered
+    }
+
+    private var sheetPreviewKey: String {
         "\(viewModel.snapshot.dateISO)_\(exportLanguage.rawValue)_\(viewModel.kzgWatermarkEnabled)"
+    }
+
+    private var cardPreviewBaseKey: String {
+        "\(viewModel.snapshot.dateISO)_\(resolvedCardRow.symbol)_\(exportLanguage.rawValue)_\(viewModel.kzgWatermarkEnabled)"
+    }
+
+    private var cardPreviewKey: String {
+        "\(previewMode.rawValue)_\(cardPreviewBaseKey)_\(trimmedCustomNote ?? "")"
     }
 
     public var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    optionsCard
+                VStack(alignment: .leading, spacing: 12) {
+                    previewModeSwitcher
+                    optionsAndNoteCard
                     actionsCard
                     if let banner = statusBanner {
                         HStack(spacing: 8) {
@@ -606,15 +729,16 @@ public struct ExportStudioSheet: View {
                             Text(banner)
                                 .font(OptionTypography.caption)
                                 .foregroundStyle(palette.inkPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
                             Spacer()
                         }
                         .padding(11)
                         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(palette.positiveEmerald.opacity(0.12)))
                     }
-                    previewCard
+                    activePreviewSection
                 }
                 .padding(.horizontal, horizontalSizeClass == .regular ? 20 : 14)
-                .padding(.vertical, 14)
+                .padding(.vertical, 12)
             }
             .background(palette.canvas)
             .navigationTitle(L10n.ExportText.title(lang))
@@ -633,9 +757,14 @@ public struct ExportStudioSheet: View {
         .optionTheme(mode: viewModel.themeMode, systemScheme: colorScheme)
         .onAppear {
             exportLanguage = viewModel.language
+            selectedCardSymbol = viewModel.focusedTickerRow?.symbol ?? viewModel.focusedSymbol
         }
-        .task(id: previewKey) {
+        .task(id: sheetPreviewKey) {
             await renderPreview()
+        }
+        .task(id: cardPreviewKey) {
+            guard previewMode == .symbolCard else { return }
+            await renderSymbolCardPreview()
         }
         .sheet(item: $sharePayload) { payload in
             ExportActivityShareSheet(items: [payload.fileURL])
@@ -644,14 +773,61 @@ public struct ExportStudioSheet: View {
         .accessibilityIdentifier("export_studio_sheet")
     }
 
-    private var optionsCard: some View {
+    // MARK: 3-Mode Preview Switcher
+
+    private var previewModeSwitcher: some View {
+        HStack(spacing: 6) {
+            ForEach(ExportStudioPreviewMode.allCases) { mode in
+                let isSelected = previewMode == mode
+                Button {
+                    HapticsManager.shared.playLensSwitch()
+                    withAnimation(OptionTheme.snappySpring) {
+                        previewMode = mode
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: mode.systemImage)
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text(mode.title(for: lang))
+                            .font(OptionTypography.eyebrow)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.80)
+                    }
+                    .foregroundStyle(isSelected ? palette.accentGoldInk : palette.inkSecondary)
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 40)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(isSelected ? palette.accentGold : palette.card)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(isSelected ? palette.accentGold : palette.hairlineStrong, lineWidth: isSelected ? 1.2 : 0.9)
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(mode.accessibilityID)
+            }
+        }
+        .padding(4)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(palette.surfaceElevated)
+        )
+    }
+
+    // MARK: Export Language, KZG Seal & Custom Briefing Note
+
+    private var optionsAndNoteCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(spacing: 8) {
                 Text(L10n.ExportText.exportLanguage(lang))
-                    .font(OptionTypography.cardTitle)
-                    .foregroundStyle(palette.inkPrimary)
-                Spacer()
-                HStack(spacing: 6) {
+                    .font(OptionTypography.eyebrow)
+                    .foregroundStyle(palette.inkMuted)
+                    .lineLimit(1)
+
+                HStack(spacing: 4) {
                     ForEach(AppLanguage.allCases) { option in
                         let selected = exportLanguage == option
                         Button {
@@ -661,8 +837,8 @@ public struct ExportStudioSheet: View {
                             Text(option == .zhHans ? "中文" : "EN")
                                 .font(OptionTypography.eyebrow)
                                 .foregroundStyle(selected ? palette.accentGoldInk : palette.inkSecondary)
-                                .padding(.horizontal, 14)
-                                .frame(minHeight: 34)
+                                .padding(.horizontal, 11)
+                                .frame(minHeight: 32)
                                 .background(
                                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                                         .fill(selected ? palette.accentGold : palette.surfaceElevated)
@@ -671,123 +847,956 @@ public struct ExportStudioSheet: View {
                         .buttonStyle(.plain)
                     }
                 }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    HapticsManager.shared.playFilterToggle()
+                    viewModel.kzgWatermarkEnabled.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: viewModel.kzgWatermarkEnabled ? "checkmark.seal.fill" : "seal")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text(L10n.t("KZG 印章", "KZG Seal", lang))
+                            .font(OptionTypography.eyebrow)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(viewModel.kzgWatermarkEnabled ? (palette.isDark ? palette.accentGold : palette.accentGoldSoft) : palette.inkMuted)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 32)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(viewModel.kzgWatermarkEnabled ? palette.accentGold.opacity(palette.isDark ? 0.18 : 0.14) : palette.surfaceElevated)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(viewModel.kzgWatermarkEnabled ? palette.goldHairline : palette.hairline, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
             }
 
             HairlineDivider()
 
-            Toggle(isOn: $viewModel.kzgWatermarkEnabled) {
-                Text(L10n.t("包含 KZG 印章与落款水印", "Include KZG Seal & Attribution", lang))
-                    .font(OptionTypography.bodyMedium)
-                    .foregroundStyle(palette.inkPrimary)
+            HStack(spacing: 8) {
+                Image(systemName: "quote.bubble")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(palette.accentGold)
+
+                TextField(
+                    L10n.t("自定义简报批注（可选，印于分享卡 / PDF 封面）", "Custom briefing note (stamped on Card & PDF cover)", lang),
+                    text: $customBriefingNote
+                )
+                .font(OptionTypography.caption)
+                .foregroundStyle(palette.inkPrimary)
+                .submitLabel(.done)
+                .accessibilityIdentifier("export_custom_note_field")
+
+                if customBriefingNote.isEmpty == false {
+                    Button {
+                        customBriefingNote = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 14, weight: .regular))
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
-            .tint(palette.accentGold)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 38)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(palette.surfaceElevated)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(trimmedCustomNote == nil ? palette.hairline : palette.goldHairline, lineWidth: 1)
+            )
         }
-        .editorialCard(accent: .gold, padding: 14)
+        .editorialCard(accent: .gold, padding: 12)
     }
+
+    // MARK: Primary & Secondary Export Action Buttons
 
     private var actionsCard: some View {
-        VStack(spacing: 10) {
-            Button {
-                Task { await exportPNG() }
-            } label: {
+        VStack(spacing: 8) {
+            switch previewMode {
+            case .dailySheet:
+                primaryExportButton(
+                    title: L10n.t("导出高清日报长图 PNG", "Export High-DPI PNG", lang),
+                    icon: "photo.badge.arrow.down",
+                    id: "export_png_btn"
+                ) {
+                    Task { await exportPNG() }
+                }
+
                 HStack(spacing: 8) {
-                    if isExporting {
-                        ProgressView().tint(palette.accentGoldInk)
-                    } else {
-                        Image(systemName: "photo.badge.arrow.down")
-                            .font(.system(size: 15, weight: .semibold))
+                    secondaryExportButton(
+                        title: L10n.t("导出 3 页 PDF 研报", "Export 3-Page PDF", lang),
+                        icon: "doc.richtext",
+                        isGoldBorder: true,
+                        id: "export_pdf_btn"
+                    ) {
+                        Task { await exportPDF() }
                     }
-                    Text(L10n.t("导出高清日报长图 PNG", "Export High-DPI PNG", lang))
-                        .font(OptionTypography.cardTitle)
+                    copyDigestButton
                 }
-                .foregroundStyle(palette.accentGoldInk)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 48)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(palette.accentGold))
-            }
-            .buttonStyle(.plain)
-            .disabled(isExporting)
-            .accessibilityIdentifier("export_png_btn")
 
-            HStack(spacing: 10) {
-                Button {
+            case .monographPDF:
+                primaryExportButton(
+                    title: L10n.t("导出 3 页矢量 PDF 研报", "Export 3-Page Vector PDF", lang),
+                    icon: "doc.richtext",
+                    id: "export_pdf_btn"
+                ) {
                     Task { await exportPDF() }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "doc.richtext")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text(L10n.t("导出 3 页 PDF 研报", "Export 3-Page PDF", lang))
-                            .font(OptionTypography.eyebrow)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                    }
-                    .foregroundStyle(palette.inkPrimary)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: OptionTheme.minHitTarget)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(palette.card))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(palette.goldHairline, lineWidth: 1.1))
                 }
-                .buttonStyle(.plain)
-                .disabled(isExporting)
-                .accessibilityIdentifier("export_pdf_btn")
 
-                Button {
-                    UIPasteboard.general.string = viewModel.textDigest(language: exportLanguage)
-                    HapticsManager.shared.playExportSuccess()
-                    statusBanner = L10n.t("文字简报已复制到剪贴板", "Text digest copied to clipboard", lang)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "doc.on.doc")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text(L10n.ExportText.copyDigest(lang))
-                            .font(OptionTypography.eyebrow)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                HStack(spacing: 8) {
+                    secondaryExportButton(
+                        title: L10n.t("导出日报长图 PNG", "Export Daily PNG", lang),
+                        icon: "photo.badge.arrow.down",
+                        isGoldBorder: true,
+                        id: "export_png_btn"
+                    ) {
+                        Task { await exportPNG() }
                     }
-                    .foregroundStyle(palette.inkPrimary)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: OptionTheme.minHitTarget)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(palette.card))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(palette.hairlineStrong, lineWidth: 1))
+                    copyDigestButton
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("export_copy_digest_btn")
+
+            case .symbolCard:
+                primaryExportButton(
+                    title: L10n.t("导出 \(resolvedCardRow.symbol) 标的分享卡 PNG", "Export \(resolvedCardRow.symbol) Symbol Card PNG", lang),
+                    icon: "square.and.arrow.up",
+                    id: "export_symbol_card_btn"
+                ) {
+                    Task { await exportSymbolCardPNG() }
+                }
+
+                HStack(spacing: 8) {
+                    secondaryExportButton(
+                        title: L10n.t("导出 3 页 PDF", "Export 3-Page PDF", lang),
+                        icon: "doc.richtext",
+                        isGoldBorder: true,
+                        id: "export_pdf_btn"
+                    ) {
+                        Task { await exportPDF() }
+                    }
+                    copyDigestButton
+                }
             }
         }
     }
 
-    private var previewCard: some View {
+    private func primaryExportButton(
+        title: String,
+        icon: String,
+        id: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                if isExporting {
+                    ProgressView().tint(palette.accentGoldInk)
+                } else {
+                    Image(systemName: icon)
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                Text(title)
+                    .font(OptionTypography.cardTitle)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.84)
+            }
+            .foregroundStyle(palette.accentGoldInk)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: 46)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(palette.accentGold))
+        }
+        .buttonStyle(.plain)
+        .disabled(isExporting)
+        .accessibilityIdentifier(id)
+    }
+
+    private func secondaryExportButton(
+        title: String,
+        icon: String,
+        isGoldBorder: Bool,
+        id: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text(title)
+                    .font(OptionTypography.eyebrow)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+            }
+            .foregroundStyle(palette.inkPrimary)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: OptionTheme.minHitTarget)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(palette.card))
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(isGoldBorder ? palette.goldHairline : palette.hairlineStrong, lineWidth: isGoldBorder ? 1.1 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(isExporting)
+        .accessibilityIdentifier(id)
+    }
+
+    private var copyDigestButton: some View {
+        Button {
+            let baseDigest = viewModel.textDigest(language: exportLanguage)
+            let finalDigest: String
+            if let note = trimmedCustomNote {
+                finalDigest = "[\(L10n.t("简报批注", "Briefing Note", exportLanguage))] \(note)\n\n\(baseDigest)"
+            } else {
+                finalDigest = baseDigest
+            }
+            UIPasteboard.general.string = finalDigest
+            HapticsManager.shared.playExportSuccess()
+            statusBanner = L10n.t("文字简报已复制到剪贴板", "Text digest copied to clipboard", lang)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "doc.on.doc")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text(L10n.ExportText.copyDigest(lang))
+                    .font(OptionTypography.eyebrow)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+            }
+            .foregroundStyle(palette.inkPrimary)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: OptionTheme.minHitTarget)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(palette.card))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(palette.hairlineStrong, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("export_copy_digest_btn")
+    }
+
+    // MARK: Active Live Preview Area (Daily PNG / 3-Page PDF / 1080×1350 Symbol Card)
+
+    @ViewBuilder
+    private var activePreviewSection: some View {
+        switch previewMode {
+        case .dailySheet:
+            dailySheetPreviewCard
+        case .monographPDF:
+            pdfMonographPreviewCard
+        case .symbolCard:
+            symbolCardPreviewSection
+        }
+    }
+
+    // Mode 1: Existing Live 1120pt KZG Daily Sheet Preview
+
+    private var dailySheetPreviewCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(L10n.t("日报长图实时预览", "LIVE DAILY SHEET PREVIEW", lang))
                     .font(OptionTypography.eyebrow)
                     .foregroundStyle(palette.inkMuted)
                 Spacer()
-                EditorialBadge(viewModel.snapshot.dateISO, tone: .neutral, isMonospaced: true)
+                EditorialBadge("1120pt · \(viewModel.snapshot.dateISO)", tone: .neutral, isMonospaced: true)
             }
 
-            if let image = previewImage {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(palette.hairlineStrong, lineWidth: 1)
-                    )
-            } else {
-                HStack(spacing: 10) {
-                    ProgressView().tint(palette.accentGold)
-                    Text(L10n.t("正在排版渲染高清样张...", "Rendering archival sheet preview...", lang))
-                        .font(OptionTypography.caption)
-                        .foregroundStyle(palette.inkSecondary)
+            ZStack {
+                if let image = previewImage {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(palette.hairlineStrong, lineWidth: 1)
+                        )
+                } else {
+                    HStack(spacing: 10) {
+                        ProgressView().tint(palette.accentGold)
+                        Text(L10n.t("正在排版渲染高清样张...", "Rendering archival sheet preview...", lang))
+                            .font(OptionTypography.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 180)
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: 180)
+
+                if isRenderingPreview && previewImage != nil {
+                    VStack {
+                        HStack {
+                            Spacer()
+                            ProgressView()
+                                .tint(palette.accentGold)
+                                .padding(8)
+                                .background(Circle().fill(palette.card.opacity(0.90)))
+                        }
+                        Spacer()
+                    }
+                    .padding(10)
+                }
             }
         }
         .editorialCard(accent: .none, padding: 14)
     }
+
+    // Mode 2: Interactive 3-Page Vector PDF Visual Summary Preview Cards
+
+    private var pdfMonographPreviewCard: some View {
+        let snap = viewModel.snapshot
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(L10n.t("3 页矢量研报实时预览", "3-PAGE VECTOR PDF PREVIEW", lang))
+                    .font(OptionTypography.eyebrow)
+                    .foregroundStyle(palette.inkMuted)
+                Spacer()
+                EditorialBadge("US Letter · 3P", tone: .gold, isMonospaced: true)
+            }
+
+            // Interactive Page 1 / Page 2 / Page 3 Picker Pills
+            HStack(spacing: 6) {
+                ForEach(ExportPDFPreviewPage.allCases) { page in
+                    let isSelected = selectedPDFPage == page
+                    Button {
+                        HapticsManager.shared.playSelection()
+                        withAnimation(OptionTheme.snappySpring) {
+                            selectedPDFPage = page
+                        }
+                    } label: {
+                        Text(page.shortTitle(for: lang))
+                            .font(OptionTypography.monoContract)
+                            .foregroundStyle(isSelected ? palette.accentGoldInk : palette.inkSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .padding(.horizontal, 8)
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 34)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(isSelected ? palette.accentGold : palette.surfaceElevated)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(page.accessibilityID)
+                }
+            }
+
+            // Archival Light-Paper Print Proof Frame
+            VStack(alignment: .leading, spacing: 10) {
+                pdfProofHeader(page: selectedPDFPage, dateISO: snap.dateISO)
+
+                switch selectedPDFPage {
+                case .page1:
+                    pdfPage1Proof(snapshot: snap)
+                case .page2:
+                    pdfPage2Proof(snapshot: snap)
+                case .page3:
+                    pdfPage3Proof(snapshot: snap)
+                }
+
+                pdfProofFooter
+            }
+            .padding(14)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(OptionTheme.sheetPaper)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(palette.goldHairline, lineWidth: 1.1)
+            )
+            .shadow(color: palette.cardShadow, radius: 6, x: 0, y: 3)
+
+            // 3-Page Interactive Directory Index
+            VStack(spacing: 6) {
+                ForEach(ExportPDFPreviewPage.allCases) { page in
+                    let isActive = selectedPDFPage == page
+                    Button {
+                        HapticsManager.shared.playSelection()
+                        withAnimation(OptionTheme.snappySpring) {
+                            selectedPDFPage = page
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("P\(page.rawValue)")
+                                .font(OptionTypography.monoTableBold)
+                                .foregroundStyle(isActive ? palette.accentGoldInk : palette.inkSecondary)
+                                .frame(width: 28, height: 22)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .fill(isActive ? palette.accentGold : palette.surfaceElevated)
+                                )
+                            Text(page.fullTitle(for: lang))
+                                .font(OptionTypography.caption)
+                                .foregroundStyle(isActive ? palette.inkPrimary : palette.inkSecondary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Image(systemName: isActive ? "checkmark.circle.fill" : "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(isActive ? palette.accentGold : palette.inkMuted)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isActive ? palette.accentGold.opacity(palette.isDark ? 0.14 : 0.10) : palette.surfaceElevated.opacity(0.6))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .editorialCard(accent: .gold, padding: 14)
+    }
+
+    private func pdfProofHeader(page: ExportPDFPreviewPage, dateISO: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(viewModel.kzgWatermarkEnabled ? "KZG OPTION HOUSE · \(dateISO)" : "OPTIONBRIEF · \(dateISO)")
+                        .font(.system(size: 13, weight: .bold, design: .serif))
+                        .foregroundStyle(OptionTheme.sheetInk)
+                    Text(page.fullTitle(for: exportLanguage))
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(OptionTheme.sheetSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                if viewModel.kzgWatermarkEnabled {
+                    Text("KZG")
+                        .font(.system(size: 10, weight: .bold, design: .serif))
+                        .foregroundStyle(OptionTheme.sheetInk)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .strokeBorder(OptionTheme.sheetRule, lineWidth: 1)
+                        )
+                } else {
+                    Text("P\(page.rawValue)/3")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(OptionTheme.sheetSecondary)
+                }
+            }
+            Rectangle()
+                .fill(OptionTheme.sheetRule)
+                .frame(height: 1)
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var pdfProofFooter: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Rectangle()
+                .fill(OptionTheme.sheetRule)
+                .frame(height: 0.8)
+                .frame(maxWidth: .infinity)
+            HStack {
+                Text(L10n.t("矢量排版 · 仅供微观结构研究", "Vector PDF · Microstructure research only", exportLanguage))
+                    .font(.system(size: 8.5, weight: .regular))
+                    .foregroundStyle(OptionTheme.sheetSecondary)
+                    .lineLimit(1)
+                Spacer()
+                if viewModel.kzgWatermarkEnabled {
+                    Text("KZG Option House")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(Color(hex: 0xB68834))
+                }
+            }
+        }
+    }
+
+    private func pdfPage1Proof(snapshot: OptionUniverseSnapshot) -> some View {
+        let percentiles = OptionAnalyticsEngine.sessionPercentiles(snapshot: snapshot)
+        let maxBucket = max(1.0, snapshot.intradayBuckets.map { max(0.0, OptionAnalyticsEngine.finite($0.volumeTenK)) }.max() ?? 1.0)
+        let topLeaders = Array(snapshot.indexRows.prefix(2)) + Array(snapshot.stockRows.prefix(3))
+
+        return VStack(alignment: .leading, spacing: 9) {
+            // Hero Editorial Headline Box
+            VStack(alignment: .leading, spacing: 3) {
+                Text(isExportZH ? snapshot.digest.headlineZH : snapshot.digest.headlineEN)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Color.white)
+                    .lineLimit(2)
+                Text(isExportZH ? snapshot.digest.subtitleZH : snapshot.digest.subtitleEN)
+                    .font(.system(size: 9, weight: .regular, design: .monospaced))
+                    .foregroundStyle(Color(white: 0.80))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(OptionTheme.sheetInk)
+            .overlay(alignment: .leading) {
+                Rectangle()
+                    .fill(Color(hex: 0xB68834))
+                    .frame(width: 3)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+
+            // Optional Stamped Custom Briefing Note Preview
+            if let note = trimmedCustomNote {
+                HStack(spacing: 6) {
+                    Text(L10n.t("批注", "NOTE", exportLanguage))
+                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Color(hex: 0xB68834))
+                    Text(note)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(OptionTheme.sheetInk)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color(hex: 0xFBF6EB))
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(Color(hex: 0xB68834)).frame(width: 2.5)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+            }
+
+            // 4 KPI Summary Strip
+            let kpiCols = Array(repeating: GridItem(.flexible(), spacing: 5), count: 2)
+            LazyVGrid(columns: kpiCols, spacing: 5) {
+                pdfMiniKPI(
+                    label: L10n.OverviewText.totalOptionVolume(exportLanguage),
+                    value: OptionAnalyticsEngine.safeFormatVolumeTenK(snapshot.totalVolumeTenK, isChinese: isExportZH),
+                    sub: "\(OptionAnalyticsEngine.safeFormatPct(snapshot.volumeVsPrevPct)) · #\(percentiles.volume.highRank)/\(percentiles.totalSessions)",
+                    accent: Color(hex: 0xC95232)
+                )
+                pdfMiniKPI(
+                    label: L10n.OverviewText.premiumNotional(exportLanguage),
+                    value: OptionAnalyticsEngine.safeFormatPremium(billions: snapshot.totalPremiumBillions),
+                    sub: "P\(String(format: "%.1f", percentiles.premium.percentile)) · #\(percentiles.premium.highRank)",
+                    accent: Color(hex: 0xB68834)
+                )
+                pdfMiniKPI(
+                    label: L10n.OverviewText.callPutVolume(exportLanguage),
+                    value: OptionAnalyticsEngine.safeFormatCP(snapshot.overallCPRatio),
+                    sub: "Stk CP \(OptionAnalyticsEngine.safeFormatCP(snapshot.stockLane.cpRatio))",
+                    accent: Color(hex: 0x3B638C)
+                )
+                pdfMiniKPI(
+                    label: L10n.OverviewText.dominantLane(exportLanguage),
+                    value: isExportZH ? snapshot.dominantLane.lane.titleZH : snapshot.dominantLane.lane.titleEN,
+                    sub: String(format: "Idx %.0f%% · Stk %.0f%%", snapshot.indexLane.sharePct, snapshot.stockLane.sharePct),
+                    accent: Color(hex: 0xB68834)
+                )
+            }
+
+            // Miniature 13-Bar Intraday Distribution
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L10n.ReportText.intradayDistribution(exportLanguage))
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(OptionTheme.sheetInk)
+
+                HStack(alignment: .bottom, spacing: 3) {
+                    ForEach(snapshot.intradayBuckets) { bucket in
+                        let v = max(0.0, OptionAnalyticsEngine.finite(bucket.volumeTenK))
+                        let ratio = CGFloat(min(max(v / maxBucket, 0.08), 1.0))
+                        let barH: CGFloat = max(4.0, ratio * 38.0)
+                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                            .fill(OptionTheme.sheetCobaltBar)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: barH)
+                    }
+                }
+                .frame(height: 40, alignment: .bottom)
+                .padding(.top, 2)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(OptionTheme.sheetRule).frame(height: 0.7)
+                }
+            }
+
+            // Compact Leaders Preview Table
+            VStack(spacing: 3) {
+                ForEach(topLeaders) { row in
+                    HStack(spacing: 6) {
+                        Text(row.symbol)
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(OptionTheme.sheetInk)
+                            .frame(width: 44, alignment: .leading)
+                        Text(OptionAnalyticsEngine.safeFormatVolumeTenK(row.volumeTenK, isChinese: isExportZH))
+                            .font(.system(size: 9, weight: .medium, design: .monospaced))
+                            .foregroundStyle(OptionTheme.sheetSecondary)
+                        Spacer(minLength: 4)
+                        Text("CP \(OptionAnalyticsEngine.safeFormatCP(row.cpRatio))")
+                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(OptionTheme.sheetCobaltBar)
+                        Text(row.topContract)
+                            .font(.system(size: 8.5, weight: .regular, design: .monospaced))
+                            .foregroundStyle(OptionTheme.sheetSecondary)
+                            .lineLimit(1)
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+    }
+
+    private func pdfPage2Proof(snapshot: OptionUniverseSnapshot) -> some View {
+        let riskRadar = OptionAnalyticsEngine.intradayRiskRadar(
+            buckets: snapshot.intradayBuckets,
+            top15: snapshot.intradayHeatmapTop15
+        )
+        let topFlows = Array(snapshot.flowEntries.sorted { $0.premiumMillions > $1.premiumMillions }.prefix(5))
+        let heatRows = Array(snapshot.intradayHeatmapTop15.prefix(5))
+        let maxCell = max(1.0, heatRows.flatMap(\.intraday13Slots).filter { $0.isFinite }.max() ?? 1.0)
+
+        return VStack(alignment: .leading, spacing: 9) {
+            // Risk Radar Strip
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(L10n.IntradayText.riskRadar(exportLanguage)): \(riskRadar.riskScore) / 100")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundStyle(OptionTheme.sheetInk)
+                Text("\(L10n.IntradayText.outlierBucket(exportLanguage)): \(riskRadar.peakShockSlot) (\(OptionAnalyticsEngine.safeFormatPct(riskRadar.peakShockDeltaPct))) · \(L10n.IntradayText.hotCoolCount(hot: riskRadar.hotBucketCount, cool: riskRadar.coolBucketCount, exportLanguage))")
+                    .font(.system(size: 8.5, weight: .regular, design: .monospaced))
+                    .foregroundStyle(OptionTheme.sheetSecondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(hex: 0xF4F5F7))
+            .overlay(alignment: .leading) {
+                Rectangle()
+                    .fill(riskRadar.riskScore >= 65 ? Color(hex: 0xC95232) : Color(hex: 0xB68834))
+                    .frame(width: 3)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+
+            // Top Flow Prints Table
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L10n.FlowText.tapeTitle(exportLanguage))
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(OptionTheme.sheetInk)
+
+                VStack(spacing: 3) {
+                    ForEach(topFlows) { entry in
+                        HStack(spacing: 6) {
+                            Rectangle()
+                                .fill(entry.isBullish ? Color(hex: 0xC95232) : Color(hex: 0x3B638C))
+                                .frame(width: 2.5, height: 14)
+                            Text(entry.time)
+                                .font(.system(size: 8.5, weight: .regular, design: .monospaced))
+                                .foregroundStyle(OptionTheme.sheetSecondary)
+                                .frame(width: 34, alignment: .leading)
+                            Text(entry.symbol)
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(OptionTheme.sheetInk)
+                                .frame(width: 40, alignment: .leading)
+                            Text(entry.strategyText)
+                                .font(.system(size: 8.5, weight: .regular))
+                                .foregroundStyle(OptionTheme.sheetSecondary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(OptionAnalyticsEngine.safeFormatPremium(millions: entry.premiumMillions))
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .foregroundStyle(Color(hex: 0xB68834))
+                        }
+                    }
+                }
+            }
+
+            // Compact 5×13 Intraday Heatmap Matrix Proof
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L10n.ReportText.intradayHeatmapTop15(exportLanguage))
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(OptionTheme.sheetInk)
+
+                VStack(spacing: 2) {
+                    ForEach(heatRows) { row in
+                        HStack(spacing: 2) {
+                            Text(row.symbol)
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(OptionTheme.sheetInk)
+                                .frame(width: 34, alignment: .leading)
+                                .lineLimit(1)
+                            ForEach(0..<13, id: \.self) { slotIdx in
+                                let v = slotIdx < row.intraday13Slots.count ? max(0.0, OptionAnalyticsEngine.finite(row.intraday13Slots[slotIdx])) : 0.0
+                                let norm = pow(min(max(v / maxCell, 0.0), 1.0), 0.52)
+                                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                    .fill(HeatColorScale.sheetHeatmapFill(ratio: norm))
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 11)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func pdfPage3Proof(snapshot: OptionUniverseSnapshot) -> some View {
+        let fiveDay = OptionAnalyticsEngine.fiveDayStageSummary(snapshot.crossDayHistory)
+        let rotation = OptionAnalyticsEngine.rotationAnalytics(rows: snapshot.allRankedRows)
+        let history60 = Array(snapshot.crossDayHistory.suffix(60))
+        let warmTop3 = Array(rotation.warmingRanked.prefix(3))
+        let coolTop3 = Array(rotation.coolingRanked.prefix(3))
+
+        return VStack(alignment: .leading, spacing: 9) {
+            // 5-Day Stage Summary Strip
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(L10n.CrossDayText.fiveDayStage(exportLanguage)): \(isExportZH ? fiveDay.verdictZH : fiveDay.verdictEN)")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(OptionTheme.sheetInk)
+                    .lineLimit(1)
+                Text("5D Vol \(OptionAnalyticsEngine.safeFormatPct(fiveDay.volChangePct)) · 5D Prem \(OptionAnalyticsEngine.safeFormatPct(fiveDay.premChangePct)) · Avg CP \(OptionAnalyticsEngine.safeFormatCP(fiveDay.currentAvgCP))")
+                    .font(.system(size: 8.5, weight: .regular, design: .monospaced))
+                    .foregroundStyle(OptionTheme.sheetSecondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(hex: 0xF4F5F7))
+            .overlay(alignment: .leading) {
+                Rectangle().fill(Color(hex: 0xB68834)).frame(width: 3)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+
+            // 60-Session Volume Trajectory Mini Vector Curve
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L10n.t("近 60 个交易日总成交量走势", "Trailing 60-Session Option Volume", exportLanguage))
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(OptionTheme.sheetInk)
+
+                GeometryReader { geo in
+                    let vols = history60.map { max(0.0, OptionAnalyticsEngine.finite($0.totalVolumeTenK)) }
+                    let lo = (vols.min() ?? 0.0) * 0.92
+                    let hi = (vols.max() ?? 1.0) * 1.05
+                    let span = max(1.0, hi - lo)
+                    let w: CGFloat = max(10.0, geo.size.width)
+                    let h: CGFloat = max(10.0, geo.size.height)
+                    let plotW: CGFloat = max(4.0, w - 12.0)
+                    let plotH: CGFloat = max(4.0, h - 12.0)
+
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(Color(hex: 0xF4F5F7))
+
+                        if vols.count >= 2 {
+                            Path { path in
+                                let denom = CGFloat(vols.count - 1)
+                                for (idx, v) in vols.enumerated() {
+                                    let xFrac: CGFloat = CGFloat(idx) / denom
+                                    let normY: Double = (v - lo) / span
+                                    let yFrac: CGFloat = CGFloat(1.0 - normY)
+                                    let px: CGFloat = 6.0 + xFrac * plotW
+                                    let py: CGFloat = 6.0 + yFrac * plotH
+                                    if idx == 0 {
+                                        path.move(to: CGPoint(x: px, y: py))
+                                    } else {
+                                        path.addLine(to: CGPoint(x: px, y: py))
+                                    }
+                                }
+                            }
+                            .stroke(OptionTheme.sheetCobaltBar, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 52)
+            }
+
+            // 4-Quadrant Rotation Breadth + Top 3 Warming vs Cooling
+            VStack(alignment: .leading, spacing: 5) {
+                Text("\(L10n.RotationText.rotationQuadrant(exportLanguage)) · \(L10n.RotationText.breadth(exportLanguage)) \(OptionAnalyticsEngine.safeFormatPct(rotation.breadthPct, decimals: 1, showPlus: false)) (\(rotation.warmCount)/\(rotation.coolCount))")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(OptionTheme.sheetInk)
+                    .lineLimit(1)
+
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L10n.RotationText.warmingList(exportLanguage))
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(Color(hex: 0xC95232))
+                        ForEach(warmTop3) { row in
+                            HStack {
+                                Text(row.symbol)
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(OptionTheme.sheetInk)
+                                Spacer()
+                                Text(OptionAnalyticsEngine.safeFormatPct(row.volDelta20DPct))
+                                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(Color(hex: 0xC95232))
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L10n.RotationText.coolingList(exportLanguage))
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(Color(hex: 0x3B638C))
+                        ForEach(coolTop3) { row in
+                            HStack {
+                                Text(row.symbol)
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(OptionTheme.sheetInk)
+                                Spacer()
+                                Text(OptionAnalyticsEngine.safeFormatPct(row.volDelta20DPct))
+                                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(Color(hex: 0x3B638C))
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+
+    private func pdfMiniKPI(label: String, value: String, sub: String, accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 1.5) {
+            Text(label)
+                .font(.system(size: 8, weight: .semibold))
+                .foregroundStyle(OptionTheme.sheetSecondary)
+                .lineLimit(1)
+            Text(value)
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundStyle(OptionTheme.sheetInk)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text(sub)
+                .font(.system(size: 7.5, weight: .regular, design: .monospaced))
+                .foregroundStyle(OptionTheme.sheetSecondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(hex: 0xF4F5F7))
+        .overlay(alignment: .leading) {
+            Rectangle().fill(accent).frame(width: 2.5)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+    }
+
+    // Mode 3: 1080×1350 Single-Symbol Monograph Share Card Preview & Quick Symbol Selector
+
+    private var symbolCardPreviewSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(L10n.t("标的分享卡实时预览", "LIVE SYMBOL SHARE CARD", lang))
+                    .font(OptionTypography.eyebrow)
+                    .foregroundStyle(palette.inkMuted)
+                Spacer()
+                EditorialBadge("1080×1350 · 4:5", tone: .gold, isMonospaced: true)
+            }
+
+            // Quick Symbol Selector Pill Row + Full 40-Ticker Menu
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    Menu {
+                        ForEach(viewModel.snapshot.allKnownRows) { item in
+                            Button {
+                                HapticsManager.shared.playSelection()
+                                selectedCardSymbol = item.symbol
+                            } label: {
+                                Text("\(item.symbol) · \(isExportZH ? item.lane.titleZH : item.lane.titleEN)")
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "line.3.horizontal.decrease.circle")
+                                .font(.system(size: 11.5, weight: .semibold))
+                            Text(L10n.t("全部标的", "All", lang))
+                                .font(OptionTypography.eyebrow)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9.5, weight: .bold))
+                        }
+                        .foregroundStyle(palette.isDark ? palette.accentGold : palette.accentGoldSoft)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 34)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(palette.accentGold.opacity(palette.isDark ? 0.16 : 0.12))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(palette.goldHairline, lineWidth: 1)
+                        )
+                    }
+                    .accessibilityIdentifier("export_card_symbol_picker")
+
+                    ForEach(quickCardSymbols, id: \.self) { sym in
+                        let isChosen = resolvedCardRow.symbol == sym
+                        Button {
+                            HapticsManager.shared.playSelection()
+                            selectedCardSymbol = sym
+                        } label: {
+                            Text(sym)
+                                .font(OptionTypography.monoContract)
+                                .foregroundStyle(isChosen ? palette.accentGoldInk : palette.inkPrimary)
+                                .padding(.horizontal, 11)
+                                .frame(minHeight: 34)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(isChosen ? palette.accentGold : palette.surfaceElevated)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(isChosen ? palette.accentGold : palette.hairline, lineWidth: 0.9)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            // Live Rendered 4:5 Obsidian-Gold Share Card
+            ZStack {
+                if let cardImage = symbolCardPreviewImage {
+                    Image(uiImage: cardImage)
+                        .resizable()
+                        .scaledToFit()
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(palette.goldHairline, lineWidth: 1.2)
+                        )
+                        .shadow(color: palette.cardShadow, radius: 8, x: 0, y: 4)
+                } else {
+                    VStack(spacing: 10) {
+                        ProgressView().tint(palette.accentGold)
+                        Text(L10n.t("正在精印黑曜烫金单标分享卡...", "Rendering Obsidian & Gold monograph card...", lang))
+                            .font(OptionTypography.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 280)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color(hex: 0x0C0F15))
+                    )
+                }
+
+                if isRenderingCardPreview && symbolCardPreviewImage != nil {
+                    VStack {
+                        HStack {
+                            Spacer()
+                            ProgressView()
+                                .tint(Color(hex: 0xD8A84E))
+                                .padding(8)
+                                .background(Circle().fill(Color.black.opacity(0.65)))
+                        }
+                        Spacer()
+                    }
+                    .padding(10)
+                }
+            }
+        }
+        .editorialCard(accent: .gold, padding: 14)
+    }
+
+    // MARK: Async Preview & Export Pipelines
 
     private func renderPreview() async {
         isRenderingPreview = true
@@ -800,8 +1809,36 @@ public struct ExportStudioSheet: View {
             watermark: wm,
             scale: 1.0
         )
+        guard Task.isCancelled == false else { return }
         previewImage = UIImage(data: pngData)
         isRenderingPreview = false
+    }
+
+    private func renderSymbolCardPreview() async {
+        let baseKey = cardPreviewBaseKey
+        let shouldDebounce = (symbolCardPreviewImage != nil) && (lastRenderedCardBaseKey == baseKey)
+        if shouldDebounce {
+            try? await Task.sleep(nanoseconds: 160_000_000)
+            guard Task.isCancelled == false else { return }
+        }
+        isRenderingCardPreview = true
+        let row = resolvedCardRow
+        let snap = viewModel.snapshot
+        let targetLang = exportLanguage
+        let wm = viewModel.kzgWatermarkEnabled
+        let note = trimmedCustomNote
+        let pngData = await OptionReportRenderer.renderSymbolCardPNGAsync(
+            row: row,
+            snapshot: snap,
+            language: targetLang,
+            watermark: wm,
+            customNote: note,
+            scale: 1.0
+        )
+        guard Task.isCancelled == false else { return }
+        symbolCardPreviewImage = UIImage(data: pngData)
+        lastRenderedCardBaseKey = baseKey
+        isRenderingCardPreview = false
     }
 
     private func exportPNG() async {
@@ -836,10 +1873,12 @@ public struct ExportStudioSheet: View {
         let snap = viewModel.snapshot
         let targetLang = exportLanguage
         let wm = viewModel.kzgWatermarkEnabled
+        let note = trimmedCustomNote
         let data = await OptionReportRenderer.renderMonographPDFAsync(
             snapshot: snap,
             language: targetLang,
-            watermark: wm
+            watermark: wm,
+            customNote: note
         )
         let slug = targetLang == .zhHans ? "zh" : "en"
         let filename = "kzg-option-house-\(snap.dateISO)-monograph-\(slug).pdf"
@@ -848,6 +1887,37 @@ public struct ExportStudioSheet: View {
             try data.write(to: url, options: .atomic)
             HapticsManager.shared.playExportSuccess()
             statusBanner = L10n.t("3 页 PDF 研报已生成，可直接分享或打印", "3-page PDF monograph ready to share or print", lang)
+            sharePayload = ExportSharePayload(fileURL: url)
+        } catch {
+            HapticsManager.shared.playError()
+            statusBanner = error.localizedDescription
+        }
+    }
+
+    private func exportSymbolCardPNG() async {
+        isExporting = true
+        defer { isExporting = false }
+        let row = resolvedCardRow
+        let snap = viewModel.snapshot
+        let targetLang = exportLanguage
+        let wm = viewModel.kzgWatermarkEnabled
+        let note = trimmedCustomNote
+        let data = await OptionReportRenderer.renderSymbolCardPNGAsync(
+            row: row,
+            snapshot: snap,
+            language: targetLang,
+            watermark: wm,
+            customNote: note,
+            scale: 2.0
+        )
+        let slug = targetLang == .zhHans ? "zh" : "en"
+        let symSlug = row.symbol.lowercased()
+        let filename = "kzg-option-house-\(symSlug)-\(snap.dateISO)-card-\(slug).png"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+        do {
+            try data.write(to: url, options: .atomic)
+            HapticsManager.shared.playExportSuccess()
+            statusBanner = L10n.t("\(row.symbol) 标的分享卡已生成，可直接分享至 X / 微信 / 知识星球", "\(row.symbol) monograph card ready to share", lang)
             sharePayload = ExportSharePayload(fileURL: url)
         } catch {
             HapticsManager.shared.playError()
@@ -1831,6 +2901,22 @@ public enum OptionReportRenderer: Sendable {
         UIColor(red: 0.149, green: 0.310, blue: 0.467, alpha: 1.0)  // #264F77
     ]
 
+    // Obsidian Velvet & Burnished Antique Gold Monograph Share Card Palette (1080×1350 4:5)
+    private static let obsidianCanvas = UIColor(red: 0.047, green: 0.059, blue: 0.082, alpha: 1.0)      // #0C0F15
+    private static let obsidianDeep = UIColor(red: 0.031, green: 0.041, blue: 0.061, alpha: 1.0)        // #080A0F
+    private static let obsidianCard = UIColor(red: 0.075, green: 0.094, blue: 0.133, alpha: 1.0)        // #131822
+    private static let obsidianElevated = UIColor(red: 0.106, green: 0.133, blue: 0.188, alpha: 1.0)    // #1B2230
+    private static let ivoryInk = UIColor(red: 0.957, green: 0.941, blue: 0.910, alpha: 1.0)            // #F4F0E8
+    private static let obsidianSecondary = UIColor(red: 0.612, green: 0.643, blue: 0.698, alpha: 1.0)   // #9CA4B2
+    private static let obsidianMuted = UIColor(red: 0.412, green: 0.447, blue: 0.510, alpha: 1.0)       // #697282
+    private static let champagneGold = UIColor(red: 0.847, green: 0.659, blue: 0.306, alpha: 1.0)       // #D8A84E
+    private static let obsidianTerracotta = UIColor(red: 0.878, green: 0.420, blue: 0.278, alpha: 1.0)  // #E06B47
+    private static let obsidianCobalt = UIColor(red: 0.357, green: 0.561, blue: 0.769, alpha: 1.0)      // #5B8FC4
+    private static let obsidianEmerald = UIColor(red: 0.247, green: 0.690, blue: 0.494, alpha: 1.0)     // #3FB07E
+    private static let obsidianHairline = UIColor(red: 0.957, green: 0.941, blue: 0.910, alpha: 0.11)
+    private static let obsidianGoldHairline = UIColor(red: 0.847, green: 0.659, blue: 0.306, alpha: 0.38)
+    private static let pdfNoteTint = UIColor(red: 0.984, green: 0.965, blue: 0.922, alpha: 1.0)         // #FBF6EB
+
     // MARK: Public API — High-DPI Daily Sheet PNG
 
     /// Renders a crisp 1120pt-wide high-DPI `UIImage` faithfully reproducing `kzg-option-house-YYYY-MM-DD.png`.
@@ -2082,6 +3168,135 @@ public enum OptionReportRenderer: Sendable {
         }.value
     }
 
+    // MARK: Public API — 1080×1350 Obsidian Velvet & Burnished Gold Single-Symbol Monograph Share Card
+
+    /// Renders a museum-grade `1080×1350` (4:5 portrait) Obsidian Velvet & Burnished Antique Gold
+    /// KZG Single-Symbol Monograph Share Card ideal for X, WeChat, and ZSXQ.
+    public static func renderSymbolCardImage(
+        row: DailyOptionTickerRow,
+        snapshot: OptionUniverseSnapshot,
+        language: AppLanguage = .zhHans,
+        watermark: Bool = true,
+        customNote: String? = nil,
+        scale: CGFloat = 1.0
+    ) -> UIImage {
+        let safeScale: CGFloat = scale.isFinite ? min(max(scale, 0.5), 3.0) : 1.0
+        let width: CGFloat = 1080.0
+        let height: CGFloat = 1350.0
+        let margin: CGFloat = 56.0
+        let contentW: CGFloat = width - margin * 2.0
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = safeScale
+        format.opaque = true
+
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            drawSymbolCardBackdrop(cg: cg, width: width, height: height)
+            drawSymbolCardMasthead(
+                cg: cg,
+                row: row,
+                snapshot: snapshot,
+                language: language,
+                watermark: watermark,
+                margin: margin,
+                contentW: contentW
+            )
+            drawSymbolCardHero(
+                cg: cg,
+                row: row,
+                language: language,
+                margin: margin,
+                contentW: contentW
+            )
+            drawSymbolCardTelemetryGrid(
+                cg: cg,
+                row: row,
+                language: language,
+                margin: margin,
+                contentW: contentW,
+                startY: 326.0
+            )
+            drawSymbolCardHottestContract(
+                cg: cg,
+                row: row,
+                language: language,
+                margin: margin,
+                contentW: contentW,
+                startY: 598.0
+            )
+            drawSymbolCardSparkline60D(
+                cg: cg,
+                row: row,
+                snapshot: snapshot,
+                language: language,
+                margin: margin,
+                contentW: contentW,
+                startY: 706.0
+            )
+            drawSymbolCardIntradayStrip(
+                cg: cg,
+                row: row,
+                language: language,
+                margin: margin,
+                contentW: contentW,
+                startY: 968.0
+            )
+            drawSymbolCardNoteAndFooter(
+                cg: cg,
+                snapshot: snapshot,
+                language: language,
+                watermark: watermark,
+                customNote: customNote,
+                margin: margin,
+                contentW: contentW
+            )
+        }
+    }
+
+    /// Returns crisp encoded PNG `Data` for the `1080×1350` Obsidian-Gold Single-Symbol Monograph Share Card.
+    /// Default parameters support both full `(row:snapshot:language:watermark:customNote:scale:)` and compact `(row:snapshot:language:watermark:)` calls cleanly.
+    public static func renderSymbolCardPNG(
+        row: DailyOptionTickerRow,
+        snapshot: OptionUniverseSnapshot,
+        language: AppLanguage = .zhHans,
+        watermark: Bool = true,
+        customNote: String? = nil,
+        scale: CGFloat = 1.0
+    ) -> Data {
+        let image = renderSymbolCardImage(
+            row: row,
+            snapshot: snapshot,
+            language: language,
+            watermark: watermark,
+            customNote: customNote,
+            scale: scale
+        )
+        return image.pngData() ?? Data()
+    }
+
+    /// Async off-main-thread wrapper returning high-DPI Single-Symbol Monograph Share Card PNG bytes.
+    public static func renderSymbolCardPNGAsync(
+        row: DailyOptionTickerRow,
+        snapshot: OptionUniverseSnapshot,
+        language: AppLanguage = .zhHans,
+        watermark: Bool = true,
+        customNote: String? = nil,
+        scale: CGFloat = 1.0
+    ) async -> Data {
+        await Task.detached(priority: .userInitiated) {
+            renderSymbolCardPNG(
+                row: row,
+                snapshot: snapshot,
+                language: language,
+                watermark: watermark,
+                customNote: customNote,
+                scale: scale
+            )
+        }.value
+    }
+
     // MARK: Public API — Async Deadlock-Free 3-Page Vector Institutional PDF Monograph
 
     /// Renders a 3-page pure-vector US Letter PDF monograph completely off the main thread.
@@ -2089,17 +3304,24 @@ public enum OptionReportRenderer: Sendable {
     public static func renderMonographPDFAsync(
         snapshot: OptionUniverseSnapshot,
         language: AppLanguage = .zhHans,
-        watermark: Bool = true
+        watermark: Bool = true,
+        customNote: String? = nil
     ) async -> Data {
         await Task.detached(priority: .userInitiated) {
-            renderMonographPDFSync(snapshot: snapshot, language: language, watermark: watermark)
+            renderMonographPDFSync(
+                snapshot: snapshot,
+                language: language,
+                watermark: watermark,
+                customNote: customNote
+            )
         }.value
     }
 
     private static func renderMonographPDFSync(
         snapshot: OptionUniverseSnapshot,
         language: AppLanguage,
-        watermark: Bool
+        watermark: Bool,
+        customNote: String? = nil
     ) -> Data {
         let pageRect = CGRect(x: 0, y: 0, width: 612, height: 792) // US Letter Portrait
         let margin: CGFloat = 34
@@ -2120,6 +3342,12 @@ public enum OptionReportRenderer: Sendable {
         let rotation = OptionAnalyticsEngine.rotationAnalytics(rows: snapshot.allRankedRows)
         let fiveDay = OptionAnalyticsEngine.fiveDayStageSummary(snapshot.crossDayHistory)
         let isZH = language == .zhHans
+        let cleanNote: String? = {
+            guard let raw = customNote?.trimmingCharacters(in: .whitespacesAndNewlines), raw.isEmpty == false else {
+                return nil
+            }
+            return raw
+        }()
 
         let renderer = UIGraphicsPDFRenderer(bounds: pageRect, format: format)
         return renderer.pdfData { ctx in
@@ -2142,26 +3370,45 @@ public enum OptionReportRenderer: Sendable {
             )
 
             var y: CGFloat = 94
+            let heroH: CGFloat = cleanNote == nil ? 64.0 : 56.0
+            let heroAdvance: CGFloat = cleanNote == nil ? 76.0 : 62.0
             // Hero Editorial Headline Box
-            fillRect(cg: cg1, rect: CGRect(x: margin, y: y, width: contentW, height: 64), color: inkColor)
-            fillRect(cg: cg1, rect: CGRect(x: margin, y: y, width: 3.5, height: 64), color: goldAccent)
+            fillRect(cg: cg1, rect: CGRect(x: margin, y: y, width: contentW, height: heroH), color: inkColor)
+            fillRect(cg: cg1, rect: CGRect(x: margin, y: y, width: 3.5, height: heroH), color: goldAccent)
             drawText(
                 isZH ? snapshot.digest.headlineZH : snapshot.digest.headlineEN,
-                in: CGRect(x: margin + 14, y: y + 10, width: contentW - 24, height: 24),
+                in: CGRect(x: margin + 14, y: y + 8, width: contentW - 24, height: 22),
                 font: .systemFont(ofSize: 15, weight: .bold),
                 color: paperColor,
                 alignment: .left
             )
             drawText(
                 isZH ? snapshot.digest.subtitleZH : snapshot.digest.subtitleEN,
-                in: CGRect(x: margin + 14, y: y + 36, width: contentW - 24, height: 18),
+                in: CGRect(x: margin + 14, y: y + 32, width: contentW - 24, height: 18),
                 font: .monospacedDigitSystemFont(ofSize: 10, weight: .regular),
                 color: UIColor(white: 0.80, alpha: 1.0),
                 alignment: .left
             )
-            y += 76
+            y += heroAdvance
+
+            if let note = cleanNote {
+                let noteRect = CGRect(x: margin, y: y, width: contentW, height: 22.0)
+                fillRect(cg: cg1, rect: noteRect, color: pdfNoteTint)
+                fillRect(cg: cg1, rect: CGRect(x: margin, y: y, width: 3.0, height: 22.0), color: goldAccent)
+                let notePrefix = L10n.t("简报批注", "NOTE", language)
+                drawText(
+                    "\(notePrefix) · \(note)",
+                    in: CGRect(x: margin + 10, y: y + 4.5, width: contentW - 18, height: 14),
+                    font: .systemFont(ofSize: 9.5, weight: .semibold),
+                    color: inkColor,
+                    alignment: .left
+                )
+                y += 28.0
+            }
 
             // 4 KPI Summary Strip
+            let kpiH: CGFloat = cleanNote == nil ? 54.0 : 52.0
+            let kpiAdvance: CGFloat = cleanNote == nil ? 66.0 : 60.0
             let kpiW = (contentW - 18) / 4.0
             let kpis: [(String, String, String)] = [
                 (
@@ -2187,16 +3434,18 @@ public enum OptionReportRenderer: Sendable {
             ]
             for (idx, item) in kpis.enumerated() {
                 let bx = margin + CGFloat(idx) * (kpiW + 6)
-                let box = CGRect(x: bx, y: y, width: kpiW, height: 54)
+                let box = CGRect(x: bx, y: y, width: kpiW, height: kpiH)
                 fillRect(cg: cg1, rect: box, color: headerBgColor)
-                fillRect(cg: cg1, rect: CGRect(x: bx, y: y, width: 2.5, height: 54), color: idx == 0 ? terracottaAccent : goldAccent)
-                drawText(item.0, in: CGRect(x: bx + 8, y: y + 6, width: kpiW - 12, height: 12), font: .systemFont(ofSize: 8.5, weight: .semibold), color: mutedInk, alignment: .left)
-                drawText(item.1, in: CGRect(x: bx + 8, y: y + 20, width: kpiW - 12, height: 16), font: .monospacedDigitSystemFont(ofSize: 12.5, weight: .bold), color: inkColor, alignment: .left)
-                drawText(item.2, in: CGRect(x: bx + 8, y: y + 38, width: kpiW - 12, height: 12), font: .monospacedDigitSystemFont(ofSize: 7.5, weight: .regular), color: secondaryInk, alignment: .left)
+                fillRect(cg: cg1, rect: CGRect(x: bx, y: y, width: 2.5, height: kpiH), color: idx == 0 ? terracottaAccent : goldAccent)
+                drawText(item.0, in: CGRect(x: bx + 8, y: y + 5, width: kpiW - 12, height: 12), font: .systemFont(ofSize: 8.5, weight: .semibold), color: mutedInk, alignment: .left)
+                drawText(item.1, in: CGRect(x: bx + 8, y: y + 19, width: kpiW - 12, height: 16), font: .monospacedDigitSystemFont(ofSize: 12.5, weight: .bold), color: inkColor, alignment: .left)
+                drawText(item.2, in: CGRect(x: bx + 8, y: y + 36, width: kpiW - 12, height: 12), font: .monospacedDigitSystemFont(ofSize: 7.5, weight: .regular), color: secondaryInk, alignment: .left)
             }
-            y += 66
+            y += kpiAdvance
 
             // Intraday 13-Bar Distribution (Vector)
+            let pdfBarChartH: CGFloat = cleanNote == nil ? 108.0 : 100.0
+            let pdfBarAdvance: CGFloat = pdfBarChartH + 12.0
             drawText(
                 L10n.ReportText.intradayDistribution(language),
                 in: CGRect(x: margin, y: y, width: contentW, height: 16),
@@ -2208,10 +3457,10 @@ public enum OptionReportRenderer: Sendable {
             drawIntradayBarChart(
                 cg: cg1,
                 buckets: snapshot.intradayBuckets,
-                rect: CGRect(x: margin, y: y, width: contentW, height: 108),
+                rect: CGRect(x: margin, y: y, width: contentW, height: pdfBarChartH),
                 language: language
             )
-            y += 120
+            y += pdfBarAdvance
 
             // Top Active Leaders Table (Index 3 + Top 12 Stocks/ETFs)
             drawText(
@@ -2913,5 +4162,979 @@ public enum OptionReportRenderer: Sendable {
             grouped.append(ch)
         }
         return "\(neg ? "-" : "")\(String(grouped.reversed())).\(fracPart)"
+    }
+
+    // MARK: Private CoreGraphics Helpers — 1080×1350 Obsidian-Gold Single-Symbol Monograph Card
+
+    private static func drawSymbolCardBackdrop(cg: CGContext, width: CGFloat, height: CGFloat) {
+        let fullRect = CGRect(x: 0.0, y: 0.0, width: width, height: height)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bgColors = [obsidianCanvas.cgColor, obsidianDeep.cgColor] as CFArray
+        let bgLocs: [CGFloat] = [0.0, 1.0]
+        if let bgGrad = CGGradient(colorsSpace: colorSpace, colors: bgColors, locations: bgLocs) {
+            cg.drawLinearGradient(
+                bgGrad,
+                start: CGPoint(x: 0.0, y: 0.0),
+                end: CGPoint(x: 0.0, y: height),
+                options: []
+            )
+        } else {
+            fillRect(cg: cg, rect: fullRect, color: obsidianCanvas)
+        }
+
+        // Subtle warm champagne-gold velvet highlight near upper-left masthead
+        let glowColors = [
+            champagneGold.withAlphaComponent(0.08).cgColor,
+            champagneGold.withAlphaComponent(0.0).cgColor
+        ] as CFArray
+        let glowLocs: [CGFloat] = [0.0, 1.0]
+        if let glowGrad = CGGradient(colorsSpace: colorSpace, colors: glowColors, locations: glowLocs) {
+            let center = CGPoint(x: 240.0, y: 180.0)
+            cg.drawRadialGradient(
+                glowGrad,
+                startCenter: center,
+                startRadius: 10.0,
+                endCenter: center,
+                endRadius: 520.0,
+                options: []
+            )
+        }
+
+        // Outer burnished gold editorial border
+        let outerInset: CGFloat = 22.0
+        let outerW: CGFloat = width - outerInset * 2.0
+        let outerH: CGFloat = height - outerInset * 2.0
+        let outerRect = CGRect(x: outerInset, y: outerInset, width: outerW, height: outerH)
+        let outerPath = UIBezierPath(roundedRect: outerRect, cornerRadius: 18.0)
+        obsidianGoldHairline.setStroke()
+        outerPath.lineWidth = 1.6
+        outerPath.stroke()
+
+        // Inner micro hairline border
+        let innerInset: CGFloat = 30.0
+        let innerW: CGFloat = width - innerInset * 2.0
+        let innerH: CGFloat = height - innerInset * 2.0
+        let innerRect = CGRect(x: innerInset, y: innerInset, width: innerW, height: innerH)
+        let innerPath = UIBezierPath(roundedRect: innerRect, cornerRadius: 13.0)
+        obsidianHairline.setStroke()
+        innerPath.lineWidth = 0.8
+        innerPath.stroke()
+
+        // Top gold crest bar
+        let barW: CGFloat = width - 112.0
+        let crestPath = UIBezierPath(
+            roundedRect: CGRect(x: 56.0, y: 21.0, width: barW, height: 4.0),
+            cornerRadius: 2.0
+        )
+        champagneGold.setFill()
+        crestPath.fill()
+    }
+
+    private static func drawSymbolCardMasthead(
+        cg: CGContext,
+        row: DailyOptionTickerRow,
+        snapshot: OptionUniverseSnapshot,
+        language: AppLanguage,
+        watermark: Bool,
+        margin: CGFloat,
+        contentW: CGFloat
+    ) {
+        let isZH = language == .zhHans
+        let topY: CGFloat = 54.0
+
+        // KZG Monogram Seal
+        let sealSize: CGFloat = 58.0
+        let sealRect = CGRect(x: margin, y: topY, width: sealSize, height: sealSize)
+        let sealPath = UIBezierPath(roundedRect: sealRect, cornerRadius: 10.0)
+        let sealBg = watermark ? ivoryInk : obsidianElevated
+        let sealFg = watermark ? obsidianCanvas : champagneGold
+        sealBg.setFill()
+        sealPath.fill()
+        champagneGold.setStroke()
+        sealPath.lineWidth = 1.8
+        sealPath.stroke()
+
+        let sealText = watermark ? "KZG" : "OB"
+        let sealFont = serifFont(size: 20.0, weight: .bold)
+        drawText(
+            sealText,
+            in: CGRect(x: margin, y: topY + 17.0, width: sealSize, height: 26.0),
+            font: sealFont,
+            color: sealFg,
+            alignment: .center
+        )
+
+        // Masthead Eyebrow & Subtitle
+        let textX: CGFloat = margin + sealSize + 18.0
+        let leftColW: CGFloat = 560.0
+        let brandTitle = watermark
+            ? "KZG OPTION HOUSE · SYMBOL BRIEF"
+            : "OPTIONBRIEF · SYMBOL BRIEF"
+        drawText(
+            brandTitle,
+            in: CGRect(x: textX, y: topY + 4.0, width: leftColW, height: 24.0),
+            font: .systemFont(ofSize: 16.5, weight: .bold),
+            color: champagneGold,
+            alignment: .left
+        )
+        let subTitle = L10n.t(
+            "美股期权单标深度简报 · 市场微观结构归档",
+            "US OPTIONS SINGLE-SYMBOL MONOGRAPH ARCHIVE",
+            language
+        )
+        drawText(
+            subTitle,
+            in: CGRect(x: textX, y: topY + 32.0, width: leftColW, height: 22.0),
+            font: .systemFont(ofSize: 14.0, weight: .medium),
+            color: obsidianSecondary,
+            alignment: .left
+        )
+
+        // Right Column: Trading Date & Lane Badge (#1 Single Stock)
+        let rightEdge: CGFloat = margin + contentW
+        let dateW: CGFloat = 240.0
+        drawText(
+            snapshot.dateISO,
+            in: CGRect(x: rightEdge - dateW, y: topY + 1.0, width: dateW, height: 28.0),
+            font: .monospacedDigitSystemFont(ofSize: 22.0, weight: .bold),
+            color: ivoryInk,
+            alignment: .right
+        )
+
+        let laneName = isZH ? row.lane.titleZH : row.lane.titleEN
+        let laneBadgeText = "#\(row.rank) \(laneName)"
+        let laneFont = UIFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .bold)
+        let badgeTextW = measureTextWidth(laneBadgeText, font: laneFont)
+        let badgeW: CGFloat = min(260.0, badgeTextW + 26.0)
+        let badgeX: CGFloat = rightEdge - badgeW
+        let badgeRect = CGRect(x: badgeX, y: topY + 33.0, width: badgeW, height: 28.0)
+        drawPillBadge(
+            text: laneBadgeText,
+            rect: badgeRect,
+            font: laneFont,
+            textColor: champagneGold,
+            fillColor: champagneGold.withAlphaComponent(0.16),
+            borderColor: obsidianGoldHairline
+        )
+
+        drawColoredRule(cg: cg, x: margin, y: 140.0, width: contentW, thickness: 1.2, color: obsidianGoldHairline)
+    }
+
+    private static func drawSymbolCardHero(
+        cg: CGContext,
+        row: DailyOptionTickerRow,
+        language: AppLanguage,
+        margin: CGFloat,
+        contentW: CGFloat
+    ) {
+        let isZH = language == .zhHans
+        let rightEdge: CGFloat = margin + contentW
+
+        // Giant New York Serif Hero Symbol
+        let heroSize: CGFloat = row.symbol.count >= 5 ? 68.0 : 84.0
+        let heroFont = serifFont(size: heroSize, weight: .bold)
+        let heroY: CGFloat = row.symbol.count >= 5 ? 166.0 : 156.0
+        drawText(
+            row.symbol,
+            in: CGRect(x: margin, y: heroY, width: 520.0, height: 96.0),
+            font: heroFont,
+            color: ivoryInk,
+            alignment: .left
+        )
+
+        // Reference Spot Price + Prem / Contract
+        let spot = EmbeddedOptionBaseline.referenceSpotPrice(for: row.symbol)
+        let spotLabel = L10n.t("参考现价", "REF SPOT", language)
+        let spotValue = OptionAnalyticsEngine.safeFormatCurrency(spot)
+        let premCtLabel = L10n.t("单张权利金", "PREM/CT", language)
+        let premCtValue = OptionAnalyticsEngine.safeFormatCurrency(row.premiumPerContract, decimals: 0)
+        let spotLine = "\(spotLabel) \(spotValue)   ·   \(premCtLabel) \(premCtValue)"
+        drawText(
+            spotLine,
+            in: CGRect(x: margin, y: 262.0, width: 620.0, height: 26.0),
+            font: .monospacedDigitSystemFont(ofSize: 18.0, weight: .semibold),
+            color: obsidianSecondary,
+            alignment: .left
+        )
+
+        // Right-Aligned Quadrant Badge Pill
+        let quadTitle = isZH ? row.quadrant.titleZH : row.quadrant.titleEN
+        let quadColor = quadrantColor(for: row.quadrant)
+        let quadFont = UIFont.systemFont(ofSize: 18.0, weight: .bold)
+        let quadTextW = measureTextWidth(quadTitle, font: quadFont)
+        let quadPillW: CGFloat = min(320.0, quadTextW + 38.0)
+        let quadPillX: CGFloat = rightEdge - quadPillW
+        let quadRect = CGRect(x: quadPillX, y: 170.0, width: quadPillW, height: 42.0)
+        drawPillBadge(
+            text: quadTitle,
+            rect: quadRect,
+            font: quadFont,
+            textColor: quadColor,
+            fillColor: quadColor.withAlphaComponent(0.18),
+            borderColor: quadColor.withAlphaComponent(0.55)
+        )
+
+        // Secondary Right Telemetry: 90D Percentile & Avg Lot
+        let safePct90 = OptionAnalyticsEngine.clamped(row.percentile90D, min: 0.0, max: 100.0)
+        let avgLotLabel = L10n.t("均手", "AVG LOT", language)
+        let subRight1 = "90D P\(String(format: "%.1f", safePct90))  ·  \(avgLotLabel) \(row.avgLotSize)"
+        drawText(
+            subRight1,
+            in: CGRect(x: rightEdge - 360.0, y: 226.0, width: 360.0, height: 24.0),
+            font: .monospacedDigitSystemFont(ofSize: 16.0, weight: .bold),
+            color: champagneGold,
+            alignment: .right
+        )
+
+        let tradesLabel = L10n.t("成交笔数", "TRADES", language)
+        let tradesVal = OptionAnalyticsEngine.safeFormatVolumeTenK(row.tradeCountTenK, isChinese: isZH)
+        let subRight2 = "\(tradesLabel) \(tradesVal)"
+        drawText(
+            subRight2,
+            in: CGRect(x: rightEdge - 360.0, y: 262.0, width: 360.0, height: 24.0),
+            font: .monospacedDigitSystemFont(ofSize: 15.0, weight: .medium),
+            color: obsidianMuted,
+            alignment: .right
+        )
+
+        drawColoredRule(cg: cg, x: margin, y: 308.0, width: contentW, thickness: 1.0, color: obsidianHairline)
+    }
+
+    private static func drawSymbolCardTelemetryGrid(
+        cg: CGContext,
+        row: DailyOptionTickerRow,
+        language: AppLanguage,
+        margin: CGFloat,
+        contentW: CGFloat,
+        startY: CGFloat
+    ) {
+        let isZH = language == .zhHans
+        let gap: CGFloat = 18.0
+        let cardW: CGFloat = (contentW - gap) * 0.5
+        let cardH: CGFloat = 117.0
+        let col2X: CGFloat = margin + cardW + gap
+        let row2Y: CGFloat = startY + cardH + gap
+
+        let volAccent = row.volDelta20DPct >= 0.0 ? obsidianTerracotta : obsidianCobalt
+        let premDeltaColor = row.premDelta20DPct >= 0.0 ? obsidianTerracotta : obsidianCobalt
+        let cpAccent = symbolCardCPColor(for: row.cpRatio)
+        let cpDiff = OptionAnalyticsEngine.finite(row.cpRatio - row.cpAvg90D)
+        let safePct90 = OptionAnalyticsEngine.clamped(row.percentile90D, min: 0.0, max: 100.0)
+        let safeFarShare = OptionAnalyticsEngine.clamped(row.farDatedSharePct, min: 0.0, max: 100.0)
+        let leapAccent = row.leapCPRatio >= row.cpRatio ? obsidianEmerald : champagneGold
+
+        // Card 1: Volume + 20D Δ
+        drawSymbolCardMetricTile(
+            cg: cg,
+            rect: CGRect(x: margin, y: startY, width: cardW, height: cardH),
+            eyebrow: L10n.t("当日成交量 · 20D 变动", "VOLUME · 20D DELTA", language),
+            value: OptionAnalyticsEngine.safeFormatVolumeTenK(row.volumeTenK, isChinese: isZH),
+            subline: "\(OptionAnalyticsEngine.safeFormatPct(row.volDelta20DPct)) vs 20D",
+            valueColor: ivoryInk,
+            subColor: volAccent,
+            railColor: volAccent
+        )
+
+        // Card 2: Premium + 20D Δ
+        drawSymbolCardMetricTile(
+            cg: cg,
+            rect: CGRect(x: col2X, y: startY, width: cardW, height: cardH),
+            eyebrow: L10n.t("权利金成交额 · 20D 变动", "PREMIUM · 20D DELTA", language),
+            value: OptionAnalyticsEngine.safeFormatPremium(millions: row.premiumMillions),
+            subline: "\(OptionAnalyticsEngine.safeFormatPct(row.premDelta20DPct)) vs 20D",
+            valueColor: champagneGold,
+            subColor: premDeltaColor,
+            railColor: champagneGold
+        )
+
+        // Card 3: C/P Ratio vs 90D Avg
+        let avg90Label = L10n.t("90日均值", "90D Avg", language)
+        drawSymbolCardMetricTile(
+            cg: cg,
+            rect: CGRect(x: margin, y: row2Y, width: cardW, height: cardH),
+            eyebrow: L10n.t("CALL / PUT 比 · 90D 均值", "C/P RATIO · VS 90D AVG", language),
+            value: OptionAnalyticsEngine.safeFormatCP(row.cpRatio),
+            subline: "\(avg90Label) \(OptionAnalyticsEngine.safeFormatCP(row.cpAvg90D))  (\(String(format: "%+.2f", cpDiff)))",
+            valueColor: cpAccent,
+            subColor: obsidianSecondary,
+            railColor: cpAccent
+        )
+
+        // Card 4: LEAP C/P & 90D Pct
+        let pctLabel = L10n.t("90D 分位", "90D Pct", language)
+        let farLabel = L10n.t("远期占比", "Far", language)
+        drawSymbolCardMetricTile(
+            cg: cg,
+            rect: CGRect(x: col2X, y: row2Y, width: cardW, height: cardH),
+            eyebrow: L10n.t("远期 LEAP C/P · 90D 分位", "LEAP C/P · 90D PERCENTILE", language),
+            value: "LEAP \(OptionAnalyticsEngine.safeFormatCP(row.leapCPRatio))",
+            subline: "\(pctLabel) P\(String(format: "%.1f", safePct90))  ·  \(farLabel) \(String(format: "%.1f%%", safeFarShare))",
+            valueColor: ivoryInk,
+            subColor: leapAccent,
+            railColor: leapAccent
+        )
+    }
+
+    private static func drawSymbolCardMetricTile(
+        cg: CGContext,
+        rect: CGRect,
+        eyebrow: String,
+        value: String,
+        subline: String,
+        valueColor: UIColor,
+        subColor: UIColor,
+        railColor: UIColor
+    ) {
+        let cardPath = UIBezierPath(roundedRect: rect, cornerRadius: 14.0)
+        obsidianCard.setFill()
+        cardPath.fill()
+        obsidianHairline.setStroke()
+        cardPath.lineWidth = 1.0
+        cardPath.stroke()
+
+        // Left clipped vertical semantic accent bar
+        cg.saveGState()
+        cardPath.addClip()
+        let railRect = CGRect(x: rect.minX, y: rect.minY, width: 4.5, height: rect.height)
+        fillRect(cg: cg, rect: railRect, color: railColor)
+        cg.restoreGState()
+
+        let innerX: CGFloat = rect.minX + 22.0
+        let innerW: CGFloat = rect.width - 36.0
+        drawText(
+            eyebrow,
+            in: CGRect(x: innerX, y: rect.minY + 14.0, width: innerW, height: 18.0),
+            font: .systemFont(ofSize: 13.0, weight: .semibold),
+            color: obsidianMuted,
+            alignment: .left
+        )
+        drawText(
+            value,
+            in: CGRect(x: innerX, y: rect.minY + 38.0, width: innerW, height: 42.0),
+            font: .monospacedDigitSystemFont(ofSize: 33.0, weight: .bold),
+            color: valueColor,
+            alignment: .left
+        )
+        drawText(
+            subline,
+            in: CGRect(x: innerX, y: rect.minY + 84.0, width: innerW, height: 22.0),
+            font: .monospacedDigitSystemFont(ofSize: 15.5, weight: .semibold),
+            color: subColor,
+            alignment: .left
+        )
+    }
+
+    private static func drawSymbolCardHottestContract(
+        cg: CGContext,
+        row: DailyOptionTickerRow,
+        language: AppLanguage,
+        margin: CGFloat,
+        contentW: CGFloat,
+        startY: CGFloat
+    ) {
+        let bandH: CGFloat = 88.0
+        let bandRect = CGRect(x: margin, y: startY, width: contentW, height: bandH)
+        let bandPath = UIBezierPath(roundedRect: bandRect, cornerRadius: 14.0)
+        obsidianElevated.setFill()
+        bandPath.fill()
+        obsidianGoldHairline.setStroke()
+        bandPath.lineWidth = 1.4
+        bandPath.stroke()
+
+        cg.saveGState()
+        bandPath.addClip()
+        let leftBar = CGRect(x: margin, y: startY, width: 5.0, height: bandH)
+        fillRect(cg: cg, rect: leftBar, color: champagneGold)
+        cg.restoreGState()
+
+        let textX: CGFloat = margin + 24.0
+        let textW: CGFloat = contentW - 190.0
+        let eyebrow = L10n.t("当日最活跃合约", "HOTTEST CONTRACT", language)
+        drawText(
+            eyebrow,
+            in: CGRect(x: textX, y: startY + 14.0, width: textW, height: 18.0),
+            font: .systemFont(ofSize: 13.0, weight: .bold),
+            color: champagneGold,
+            alignment: .left
+        )
+
+        let strikeWord = L10n.t("行权价", "Strike", language)
+        let strikeStr = formatStrike(row.topContractStrike)
+        let contractLine = "\(row.topContract) · \(row.topContractDTE) · \(strikeWord) \(strikeStr)"
+        drawText(
+            contractLine,
+            in: CGRect(x: textX, y: startY + 39.0, width: textW, height: 34.0),
+            font: .monospacedSystemFont(ofSize: 23.0, weight: .bold),
+            color: ivoryInk,
+            alignment: .left
+        )
+
+        // Right Call/Put Side Pill + Lot Size Percentile
+        let isCall = row.topContractSide == .call
+        let sideColor = isCall ? obsidianTerracotta : obsidianCobalt
+        let sideLabel = isCall
+            ? L10n.t("CALL 看涨", "CALL", language)
+            : L10n.t("PUT 看跌", "PUT", language)
+        let sideFont = UIFont.systemFont(ofSize: 13.5, weight: .bold)
+        let pillW: CGFloat = 112.0
+        let pillX: CGFloat = margin + contentW - pillW - 20.0
+        drawPillBadge(
+            text: sideLabel,
+            rect: CGRect(x: pillX, y: startY + 18.0, width: pillW, height: 28.0),
+            font: sideFont,
+            textColor: sideColor,
+            fillColor: sideColor.withAlphaComponent(0.18),
+            borderColor: sideColor.withAlphaComponent(0.50)
+        )
+
+        let safeLotPct = OptionAnalyticsEngine.clamped(row.lotSizePercentile, min: 0.0, max: 100.0)
+        let lotCaption = "\(L10n.t("手数分位", "Lot Pct", language)) P\(Int(safeLotPct.rounded()))"
+        drawText(
+            lotCaption,
+            in: CGRect(x: pillX - 28.0, y: startY + 53.0, width: pillW + 28.0, height: 20.0),
+            font: .monospacedDigitSystemFont(ofSize: 13.0, weight: .medium),
+            color: obsidianSecondary,
+            alignment: .right
+        )
+    }
+
+    private static func drawSymbolCardSparkline60D(
+        cg: CGContext,
+        row: DailyOptionTickerRow,
+        snapshot: OptionUniverseSnapshot,
+        language: AppLanguage,
+        margin: CGFloat,
+        contentW: CGFloat,
+        startY: CGFloat
+    ) {
+        let isZH = language == .zhHans
+        let panelH: CGFloat = 244.0
+        let panelRect = CGRect(x: margin, y: startY, width: contentW, height: panelH)
+        let panelPath = UIBezierPath(roundedRect: panelRect, cornerRadius: 14.0)
+        obsidianCard.setFill()
+        panelPath.fill()
+        obsidianHairline.setStroke()
+        panelPath.lineWidth = 1.0
+        panelPath.stroke()
+
+        // Sanitize 60-Session Volume Series & Compute 20D Rolling MA
+        let safeCurrentVol = max(1.0, OptionAnalyticsEngine.finite(row.volumeTenK))
+        let cleaned = row.sparkline60D.map { max(0.0, OptionAnalyticsEngine.finite($0)) }
+        let series: [Double] = cleaned.count >= 2 ? cleaned : [safeCurrentVol * 0.92, safeCurrentVol]
+        let ma20 = computeRollingMA20(series)
+        let latestMA = ma20.last ?? safeCurrentVol
+        let lineColor = row.isWarming ? obsidianTerracotta : obsidianCobalt
+
+        // Panel Header & Legend
+        let headerY: CGFloat = startY + 16.0
+        let innerLeft: CGFloat = margin + 22.0
+        let innerRight: CGFloat = margin + contentW - 22.0
+        drawText(
+            L10n.t("近 60 交易日成交量与 20 日均线", "60-SESSION VOLUME & 20D MA", language),
+            in: CGRect(x: innerLeft, y: headerY, width: 480.0, height: 20.0),
+            font: .systemFont(ofSize: 14.0, weight: .bold),
+            color: obsidianSecondary,
+            alignment: .left
+        )
+
+        // Legend Swatches on Right
+        let maSwatchX: CGFloat = innerRight - 140.0
+        drawColoredRule(cg: cg, x: maSwatchX, y: headerY + 9.0, width: 18.0, thickness: 2.5, color: champagneGold)
+        drawText(
+            L10n.t("20日均线", "20D MA", language),
+            in: CGRect(x: maSwatchX + 24.0, y: headerY + 1.0, width: 116.0, height: 18.0),
+            font: .systemFont(ofSize: 13.0, weight: .semibold),
+            color: champagneGold,
+            alignment: .left
+        )
+        let volSwatchX: CGFloat = maSwatchX - 134.0
+        drawColoredRule(cg: cg, x: volSwatchX, y: headerY + 9.0, width: 18.0, thickness: 2.8, color: lineColor)
+        drawText(
+            L10n.t("日成交量", "Daily Vol", language),
+            in: CGRect(x: volSwatchX + 24.0, y: headerY + 1.0, width: 106.0, height: 18.0),
+            font: .systemFont(ofSize: 13.0, weight: .semibold),
+            color: obsidianSecondary,
+            alignment: .left
+        )
+
+        // Plot Bounds
+        let plotLeft: CGFloat = innerLeft
+        let plotTop: CGFloat = startY + 52.0
+        let plotW: CGFloat = contentW - 44.0
+        let plotH: CGFloat = 144.0
+        let plotBottom: CGFloat = plotTop + plotH
+
+        let allVals = series + ma20
+        let rawMin = allVals.min() ?? 0.0
+        let rawMax = allVals.max() ?? safeCurrentVol
+        let lo = max(0.0, rawMin * 0.88)
+        let hi = max(lo + 1.0, rawMax * 1.08)
+        let span = hi - lo
+
+        // Horizontal Dashed Gridlines (3 levels)
+        cg.saveGState()
+        obsidianHairline.setStroke()
+        cg.setLineWidth(0.9)
+        let gridDash: [CGFloat] = [4.0, 5.0]
+        cg.setLineDash(phase: 0.0, lengths: gridDash)
+        for step in 0...2 {
+            let frac: CGFloat = CGFloat(step) * 0.5
+            let gy: CGFloat = plotTop + frac * plotH
+            cg.move(to: CGPoint(x: plotLeft, y: gy))
+            cg.addLine(to: CGPoint(x: plotLeft + plotW, y: gy))
+        }
+        cg.strokePath()
+        cg.restoreGState()
+
+        // Build Sparkline & Gradient Fill Paths
+        let countDenom: CGFloat = CGFloat(max(1, series.count - 1))
+        let volPath = UIBezierPath()
+        let areaPath = UIBezierPath()
+        var lastPt = CGPoint(x: plotLeft, y: plotBottom)
+
+        for (idx, v) in series.enumerated() {
+            let xFrac: CGFloat = CGFloat(idx) / countDenom
+            let normY: Double = (v - lo) / span
+            let yFrac: CGFloat = CGFloat(1.0 - min(max(normY, 0.0), 1.0))
+            let px: CGFloat = plotLeft + xFrac * plotW
+            let py: CGFloat = plotTop + yFrac * plotH
+            let pt = CGPoint(x: px, y: py)
+            if idx == 0 {
+                volPath.move(to: pt)
+                areaPath.move(to: CGPoint(x: px, y: plotBottom))
+                areaPath.addLine(to: pt)
+            } else {
+                volPath.addLine(to: pt)
+                areaPath.addLine(to: pt)
+            }
+            lastPt = pt
+        }
+        areaPath.addLine(to: CGPoint(x: lastPt.x, y: plotBottom))
+        areaPath.close()
+
+        // Gradient Area Fill under Sparkline
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let areaColors = [
+            lineColor.withAlphaComponent(0.30).cgColor,
+            lineColor.withAlphaComponent(0.01).cgColor
+        ] as CFArray
+        let areaLocs: [CGFloat] = [0.0, 1.0]
+        if let grad = CGGradient(colorsSpace: colorSpace, colors: areaColors, locations: areaLocs) {
+            cg.saveGState()
+            areaPath.addClip()
+            cg.drawLinearGradient(
+                grad,
+                start: CGPoint(x: plotLeft, y: plotTop),
+                end: CGPoint(x: plotLeft, y: plotBottom),
+                options: []
+            )
+            cg.restoreGState()
+        }
+
+        // Stroke Volume Curve
+        lineColor.setStroke()
+        volPath.lineWidth = 3.0
+        volPath.lineCapStyle = .round
+        volPath.lineJoinStyle = .round
+        volPath.stroke()
+
+        // Stroke Dashed Burnished Gold 20D MA Curve
+        if ma20.count >= 2 {
+            let maPath = UIBezierPath()
+            for (idx, mv) in ma20.enumerated() {
+                let xFrac: CGFloat = CGFloat(idx) / countDenom
+                let normY: Double = (mv - lo) / span
+                let yFrac: CGFloat = CGFloat(1.0 - min(max(normY, 0.0), 1.0))
+                let px: CGFloat = plotLeft + xFrac * plotW
+                let py: CGFloat = plotTop + yFrac * plotH
+                let pt = CGPoint(x: px, y: py)
+                if idx == 0 {
+                    maPath.move(to: pt)
+                } else {
+                    maPath.addLine(to: pt)
+                }
+            }
+            cg.saveGState()
+            champagneGold.setStroke()
+            maPath.lineWidth = 2.4
+            maPath.lineCapStyle = .round
+            let maDash: [CGFloat] = [8.0, 5.0]
+            maPath.setLineDash(maDash, count: maDash.count, phase: 0.0)
+            maPath.stroke()
+            cg.restoreGState()
+        }
+
+        // Glowing Latest Session Marker Dot
+        let haloRect = CGRect(x: lastPt.x - 10.0, y: lastPt.y - 10.0, width: 20.0, height: 20.0)
+        lineColor.withAlphaComponent(0.28).setFill()
+        cg.fillEllipse(in: haloRect)
+        let coreRect = CGRect(x: lastPt.x - 5.0, y: lastPt.y - 5.0, width: 10.0, height: 10.0)
+        ivoryInk.setFill()
+        cg.fillEllipse(in: coreRect)
+
+        // Bottom Axis Labels
+        let axisY: CGFloat = plotBottom + 14.0
+        let leftTick = "T-\(max(1, series.count - 1))"
+        drawText(
+            leftTick,
+            in: CGRect(x: plotLeft, y: axisY, width: 120.0, height: 18.0),
+            font: .monospacedDigitSystemFont(ofSize: 13.0, weight: .regular),
+            color: obsidianMuted,
+            alignment: .left
+        )
+        let centerMA = "20D MA  \(OptionAnalyticsEngine.safeFormatVolumeTenK(latestMA, isChinese: isZH))"
+        let centerX: CGFloat = plotLeft + plotW * 0.25
+        let centerW: CGFloat = plotW * 0.50
+        drawText(
+            centerMA,
+            in: CGRect(x: centerX, y: axisY, width: centerW, height: 18.0),
+            font: .monospacedDigitSystemFont(ofSize: 13.5, weight: .semibold),
+            color: champagneGold,
+            alignment: .center
+        )
+        drawText(
+            snapshot.dateISO,
+            in: CGRect(x: innerRight - 140.0, y: axisY, width: 140.0, height: 18.0),
+            font: .monospacedDigitSystemFont(ofSize: 13.0, weight: .bold),
+            color: ivoryInk,
+            alignment: .right
+        )
+    }
+
+    private static func drawSymbolCardIntradayStrip(
+        cg: CGContext,
+        row: DailyOptionTickerRow,
+        language: AppLanguage,
+        margin: CGFloat,
+        contentW: CGFloat,
+        startY: CGFloat
+    ) {
+        let panelH: CGFloat = 200.0
+        let panelRect = CGRect(x: margin, y: startY, width: contentW, height: panelH)
+        let panelPath = UIBezierPath(roundedRect: panelRect, cornerRadius: 14.0)
+        obsidianCard.setFill()
+        panelPath.fill()
+        obsidianHairline.setStroke()
+        panelPath.lineWidth = 1.0
+        panelPath.stroke()
+
+        let innerLeft: CGFloat = margin + 22.0
+        let innerW: CGFloat = contentW - 44.0
+        let headerY: CGFloat = startY + 16.0
+
+        drawText(
+            L10n.t("13 时段日内成交节奏", "13-SLOT INTRADAY RHYTHM", language),
+            in: CGRect(x: innerLeft, y: headerY, width: 380.0, height: 20.0),
+            font: .systemFont(ofSize: 14.0, weight: .bold),
+            color: obsidianSecondary,
+            alignment: .left
+        )
+
+        let safeOpen = OptionAnalyticsEngine.clamped(row.openHourSharePct, min: 0.0, max: 100.0)
+        let safeMid = OptionAnalyticsEngine.clamped(row.middaySharePct, min: 0.0, max: 100.0)
+        let safeClose = OptionAnalyticsEngine.clamped(row.closeHourSharePct, min: 0.0, max: 100.0)
+        let peakWord = L10n.t("峰值", "Peak", language)
+        let omcWord = L10n.t("开/午/尾", "O/M/C", language)
+        let rhythmMeta = "\(peakWord) \(row.peakSlotLabel)  ·  \(omcWord) \(String(format: "%.0f/%.0f/%.0f%%", safeOpen, safeMid, safeClose))"
+        drawText(
+            rhythmMeta,
+            in: CGRect(x: innerLeft + 340.0, y: headerY, width: innerW - 340.0, height: 20.0),
+            font: .monospacedDigitSystemFont(ofSize: 13.5, weight: .bold),
+            color: champagneGold,
+            alignment: .right
+        )
+
+        // Prepare 13 Clean Intraday Slots
+        let slotLabels = IntradayBucketMetric.allSlots
+        var slotValues: [Double] = []
+        slotValues.reserveCapacity(slotLabels.count)
+        for idx in 0..<slotLabels.count {
+            let v = idx < row.intraday13Slots.count ? max(0.0, OptionAnalyticsEngine.finite(row.intraday13Slots[idx])) : 0.0
+            slotValues.append(v)
+        }
+        let maxSlot = max(1.0, slotValues.max() ?? 1.0)
+        let peakIdx = min(max(row.peakSlotIndex, 0), slotLabels.count - 1)
+
+        let slotCountCG: CGFloat = CGFloat(max(1, slotLabels.count))
+        let slotW: CGFloat = innerW / slotCountCG
+        let barW: CGFloat = max(16.0, slotW * 0.62)
+        let barAreaTop: CGFloat = startY + 64.0
+        let barAreaH: CGFloat = 94.0
+        let baselineY: CGFloat = barAreaTop + barAreaH
+        let labelY: CGFloat = baselineY + 10.0
+
+        drawColoredRule(cg: cg, x: innerLeft, y: baselineY, width: innerW, thickness: 0.9, color: obsidianHairline)
+
+        for idx in 0..<slotLabels.count {
+            let val = slotValues[idx]
+            let ratio = min(max(val / maxSlot, 0.0), 1.0)
+            let barH: CGFloat = max(6.0, CGFloat(ratio) * barAreaH)
+            let slotX: CGFloat = innerLeft + CGFloat(idx) * slotW
+            let barX: CGFloat = slotX + (slotW - barW) * 0.5
+            let barY: CGFloat = baselineY - barH
+            let isPeak = idx == peakIdx
+
+            let ratioCG: CGFloat = CGFloat(ratio)
+            let barColor: UIColor
+            if isPeak {
+                barColor = champagneGold
+            } else if idx <= 1 || idx >= 11 {
+                let edgeAlpha: CGFloat = 0.75 + ratioCG * 0.25
+                barColor = obsidianCobalt.withAlphaComponent(edgeAlpha)
+            } else {
+                let midAlpha: CGFloat = 0.38 + ratioCG * 0.45
+                barColor = obsidianCobalt.withAlphaComponent(midAlpha)
+            }
+
+            let barRect = CGRect(x: barX, y: barY, width: barW, height: barH)
+            let barPath = UIBezierPath(
+                roundedRect: barRect,
+                byRoundingCorners: [.topLeft, .topRight],
+                cornerRadii: CGSize(width: 5.0, height: 5.0)
+            )
+            barColor.setFill()
+            barPath.fill()
+
+            // Value readout above peak bar and prominent open/close bars
+            if isPeak || idx == 0 || idx == 12 {
+                let valY: CGFloat = max(startY + 42.0, barY - 19.0)
+                drawText(
+                    String(format: "%.1f", val),
+                    in: CGRect(x: slotX, y: valY, width: slotW, height: 16.0),
+                    font: .monospacedDigitSystemFont(ofSize: 11.5, weight: isPeak ? .bold : .semibold),
+                    color: isPeak ? champagneGold : obsidianSecondary,
+                    alignment: .center
+                )
+            }
+
+            drawText(
+                slotLabels[idx],
+                in: CGRect(x: slotX, y: labelY, width: slotW, height: 16.0),
+                font: .monospacedDigitSystemFont(ofSize: 11.5, weight: isPeak ? .bold : .regular),
+                color: isPeak ? champagneGold : obsidianMuted,
+                alignment: .center
+            )
+        }
+    }
+
+    private static func drawSymbolCardNoteAndFooter(
+        cg: CGContext,
+        snapshot: OptionUniverseSnapshot,
+        language: AppLanguage,
+        watermark: Bool,
+        customNote: String?,
+        margin: CGFloat,
+        contentW: CGFloat
+    ) {
+        let isZH = language == .zhHans
+        let cleanNote: String? = {
+            guard let raw = customNote?.trimmingCharacters(in: .whitespacesAndNewlines), raw.isEmpty == false else {
+                return nil
+            }
+            return raw
+        }()
+
+        // Commentary / Session Context Ribbon
+        let ribbonY: CGFloat = 1184.0
+        let ribbonH: CGFloat = 66.0
+        let ribbonRect = CGRect(x: margin, y: ribbonY, width: contentW, height: ribbonH)
+        let ribbonPath = UIBezierPath(roundedRect: ribbonRect, cornerRadius: 12.0)
+        obsidianElevated.setFill()
+        ribbonPath.fill()
+        let borderColor = cleanNote == nil ? obsidianHairline : obsidianGoldHairline
+        borderColor.setStroke()
+        ribbonPath.lineWidth = 1.1
+        ribbonPath.stroke()
+
+        cg.saveGState()
+        ribbonPath.addClip()
+        let leftBar = CGRect(x: margin, y: ribbonY, width: 4.0, height: ribbonH)
+        fillRect(cg: cg, rect: leftBar, color: champagneGold)
+        cg.restoreGState()
+
+        let innerX: CGFloat = margin + 20.0
+        let innerW: CGFloat = contentW - 36.0
+        if let note = cleanNote {
+            drawText(
+                L10n.t("简报批注", "ANALYST BRIEFING NOTE", language),
+                in: CGRect(x: innerX, y: ribbonY + 10.0, width: innerW, height: 16.0),
+                font: .systemFont(ofSize: 12.0, weight: .bold),
+                color: champagneGold,
+                alignment: .left
+            )
+            drawWrappedText(
+                note,
+                in: CGRect(x: innerX, y: ribbonY + 30.0, width: innerW, height: 28.0),
+                font: .systemFont(ofSize: 16.5, weight: .medium),
+                color: ivoryInk,
+                alignment: .left
+            )
+        } else {
+            let headline = isZH ? snapshot.digest.headlineZH : snapshot.digest.headlineEN
+            let mktVol = OptionAnalyticsEngine.safeFormatVolumeTenK(snapshot.totalVolumeTenK, isChinese: isZH)
+            let mktCP = OptionAnalyticsEngine.safeFormatCP(snapshot.overallCPRatio)
+            let contextBody = "\(headline)  ·  \(L10n.t("全市场", "Market", language)) \(mktVol) · CP \(mktCP)"
+            drawText(
+                L10n.t("当日全市场脉络", "SESSION MARKET CONTEXT", language),
+                in: CGRect(x: innerX, y: ribbonY + 10.0, width: innerW, height: 16.0),
+                font: .systemFont(ofSize: 12.0, weight: .bold),
+                color: champagneGold,
+                alignment: .left
+            )
+            drawText(
+                contextBody,
+                in: CGRect(x: innerX, y: ribbonY + 31.0, width: innerW, height: 24.0),
+                font: .systemFont(ofSize: 15.5, weight: .medium),
+                color: obsidianSecondary,
+                alignment: .left
+            )
+        }
+
+        // Clean KZG Footer
+        let footerRuleY: CGFloat = 1266.0
+        drawColoredRule(cg: cg, x: margin, y: footerRuleY, width: contentW, thickness: 1.0, color: obsidianHairline)
+
+        let footerTextY: CGFloat = 1280.0
+        let leftFooter = watermark
+            ? L10n.BrandText.curatedFooter(language)
+            : "OptionBrief · US Options Microstructure Monograph"
+        drawText(
+            leftFooter,
+            in: CGRect(x: margin, y: footerTextY, width: contentW * 0.56, height: 22.0),
+            font: .systemFont(ofSize: 14.0, weight: .semibold),
+            color: champagneGold,
+            alignment: .left
+        )
+        let rightFooter = L10n.t("仅供微观结构统计研究 · 非投资建议", "Microstructure research only · Not investment advice", language)
+        drawText(
+            rightFooter,
+            in: CGRect(x: margin + contentW * 0.54, y: footerTextY + 1.0, width: contentW * 0.46, height: 20.0),
+            font: .systemFont(ofSize: 13.0, weight: .regular),
+            color: obsidianMuted,
+            alignment: .right
+        )
+    }
+
+    // MARK: Symbol Card Utility Primitives
+
+    private static func serifFont(size: CGFloat, weight: UIFont.Weight) -> UIFont {
+        let base = UIFont.systemFont(ofSize: size, weight: weight)
+        if let descriptor = base.fontDescriptor.withDesign(.serif) {
+            return UIFont(descriptor: descriptor, size: size)
+        }
+        return base
+    }
+
+    private static func measureTextWidth(_ text: String, font: UIFont) -> CGFloat {
+        let attrs: [NSAttributedString.Key: Any] = [.font: font]
+        let size = NSString(string: text).size(withAttributes: attrs)
+        return size.width.isFinite ? ceil(size.width) : 80.0
+    }
+
+    private static func drawPillBadge(
+        text: String,
+        rect: CGRect,
+        font: UIFont,
+        textColor: UIColor,
+        fillColor: UIColor,
+        borderColor: UIColor
+    ) {
+        let radius: CGFloat = min(10.0, rect.height * 0.45)
+        let path = UIBezierPath(roundedRect: rect, cornerRadius: radius)
+        fillColor.setFill()
+        path.fill()
+        borderColor.setStroke()
+        path.lineWidth = 1.2
+        path.stroke()
+
+        let textHeight: CGFloat = font.lineHeight
+        let textY: CGFloat = rect.minY + (rect.height - textHeight) * 0.5
+        let textRect = CGRect(x: rect.minX + 6.0, y: textY, width: max(10.0, rect.width - 12.0), height: textHeight + 2.0)
+        drawText(text, in: textRect, font: font, color: textColor, alignment: .center)
+    }
+
+    private static func drawColoredRule(
+        cg: CGContext,
+        x: CGFloat,
+        y: CGFloat,
+        width: CGFloat,
+        thickness: CGFloat,
+        color: UIColor
+    ) {
+        color.setStroke()
+        cg.setLineWidth(thickness)
+        cg.move(to: CGPoint(x: x, y: y))
+        cg.addLine(to: CGPoint(x: x + width, y: y))
+        cg.strokePath()
+    }
+
+    private static func drawWrappedText(
+        _ text: String,
+        in rect: CGRect,
+        font: UIFont,
+        color: UIColor,
+        alignment: NSTextAlignment
+    ) {
+        let style = NSMutableParagraphStyle()
+        style.alignment = alignment
+        style.lineBreakMode = .byWordWrapping
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: color,
+            .paragraphStyle: style
+        ]
+        NSString(string: text).draw(
+            with: rect,
+            options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+            attributes: attrs,
+            context: nil
+        )
+    }
+
+    private static func computeRollingMA20(_ values: [Double]) -> [Double] {
+        guard values.isEmpty == false else { return [] }
+        var result: [Double] = []
+        result.reserveCapacity(values.count)
+        var runningSum: Double = 0.0
+        let window = 20
+        for idx in 0..<values.count {
+            let v = max(0.0, OptionAnalyticsEngine.finite(values[idx]))
+            runningSum += v
+            if idx >= window {
+                let removed = max(0.0, OptionAnalyticsEngine.finite(values[idx - window]))
+                runningSum -= removed
+            }
+            let denom = Double(min(idx + 1, window))
+            result.append(runningSum / denom)
+        }
+        return result
+    }
+
+    private static func formatStrike(_ strike: Double) -> String {
+        let safe = max(0.0, OptionAnalyticsEngine.finite(strike))
+        let isWhole = abs(safe.truncatingRemainder(dividingBy: 1.0)) < 0.005
+        return isWhole
+            ? OptionAnalyticsEngine.safeFormatCurrency(safe, decimals: 0)
+            : OptionAnalyticsEngine.safeFormatCurrency(safe, decimals: 1)
+    }
+
+    private static func quadrantColor(for quadrant: RotationQuadrant) -> UIColor {
+        switch quadrant {
+        case .bothWarming: return obsidianTerracotta
+        case .premiumFirst: return champagneGold
+        case .volumeFirst: return obsidianEmerald
+        case .bothCooling: return obsidianCobalt
+        }
+    }
+
+    private static func symbolCardCPColor(for cpRatio: Double) -> UIColor {
+        guard cpRatio.isFinite, cpRatio > 0.0 else { return obsidianSecondary }
+        if cpRatio >= 1.60 {
+            return obsidianTerracotta
+        }
+        if cpRatio <= 0.95 {
+            return obsidianCobalt
+        }
+        return champagneGold
     }
 }

@@ -641,15 +641,16 @@ public struct OverviewView: View {
                     deltaColor: deltas.map { $0.premiumDeltaBillions >= 0 ? palette.positiveEmerald : palette.bearishCobalt }
                 )
 
-                // 4. Call / Put Volume
+                // 4. Call / Put Ratio
                 kpiRibbonTile(
-                    label: L10n.OverviewText.callPutVolume(language),
+                    label: L10n.t("Call/Put 比", "Call / Put", language),
                     value: cpFormatted,
-                    subtitle: "Call / Put",
+                    subtitle: isChinese ? "Call / Put" : "C/P Ratio",
                     subtitleColor: HeatColorScale.cpRatioAccent(cpRatio: snapshot.overallCPRatio, palette: palette),
                     accent: .none,
                     deltaText: deltas.map { Self.formatSignedCPDelta($0.cpDelta) },
-                    deltaColor: deltas.map { Self.cpDeltaColor($0.cpDelta, palette: palette) }
+                    deltaColor: deltas.map { Self.cpDeltaColor($0.cpDelta, palette: palette) },
+                    labelMinimumScaleFactor: 0.84
                 )
 
                 // 5. Index Lane
@@ -704,18 +705,19 @@ public struct OverviewView: View {
         subtitleColor: Color,
         accent: EditorialAccentBarStyle,
         deltaText: String? = nil,
-        deltaColor: Color? = nil
+        deltaColor: Color? = nil,
+        labelMinimumScaleFactor: CGFloat = 0.76
     ) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .center, spacing: 4) {
+            HStack(alignment: .center, spacing: 3) {
                 Text(label)
                     .font(OptionTypography.eyebrow)
                     .foregroundStyle(palette.inkSecondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.76)
+                    .minimumScaleFactor(labelMinimumScaleFactor)
 
                 if let deltaText, let deltaColor {
-                    Spacer(minLength: 2)
+                    Spacer(minLength: 1)
                     ghostDeltaBadge(deltaText, color: deltaColor)
                 }
             }
@@ -767,7 +769,6 @@ public struct OverviewView: View {
 
     private var sessionTapeHeroCard: some View {
         let headline = isChinese ? snapshot.digest.headlineZH : snapshot.digest.headlineEN
-        let subtitle = isChinese ? snapshot.digest.subtitleZH : snapshot.digest.subtitleEN
         let vsPrev = OptionAnalyticsEngine.safeFormatPct(snapshot.volumeVsPrevPct)
         let cpText = OptionAnalyticsEngine.safeFormatCP(snapshot.overallCPRatio)
         let leaderSymbols = buildHeroLeaderSymbols()
@@ -792,14 +793,6 @@ public struct OverviewView: View {
                 .lineSpacing(4)
                 .foregroundStyle(palette.heroInkText)
                 .fixedSize(horizontal: false, vertical: true)
-
-            if subtitle.isEmpty == false {
-                Text(subtitle)
-                    .font(OptionTypography.caption)
-                    .foregroundStyle(palette.heroInkMuted)
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
 
             Rectangle()
                 .fill(Color.white.opacity(0.10))
@@ -1173,9 +1166,9 @@ public struct OverviewView: View {
                     detail: String(
                         format: "%.1f%% %@ · %.1f%% %@",
                         snapshot.stockLane.sharePct,
-                        L10n.t("成交", "vol", language),
+                        L10n.t("量", "Vol", language),
                         stockPremPct,
-                        L10n.t("权利金", "prem", language)
+                        L10n.t("权", "Prem", language)
                     ),
                     accent: .terracotta
                 )
@@ -1199,6 +1192,7 @@ public struct OverviewView: View {
                         .font(OptionTypography.eyebrow)
                         .foregroundStyle(palette.inkSecondary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.84)
 
                     Text(String(format: "%.1f / %.1f%%", stockPremPct, hedgePremPct))
                         .font(OptionTypography.kpiCompact)
@@ -1223,11 +1217,13 @@ public struct OverviewView: View {
                     .frame(height: 4)
 
                     Text(L10n.t("个股 / 指数+ETF", "stock / index+ETF", language))
-                        .font(OptionTypography.monoMicro)
+                        .font(.system(size: 10.5, weight: .regular, design: .monospaced))
                         .foregroundStyle(palette.inkMuted)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.82)
                 }
-                .padding(10)
+                .padding(.vertical, 10)
+                .padding(.horizontal, 9)
                 .padding(.leading, OptionTheme.accentRailWidth)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
@@ -1261,6 +1257,7 @@ public struct OverviewView: View {
                 .font(OptionTypography.eyebrow)
                 .foregroundStyle(palette.inkSecondary)
                 .lineLimit(1)
+                .minimumScaleFactor(0.84)
 
             Text(metric)
                 .font(OptionTypography.kpiCompact)
@@ -1270,13 +1267,14 @@ public struct OverviewView: View {
                 .minimumScaleFactor(0.84)
 
             Text(detail)
-                .font(OptionTypography.monoMicro)
+                .font(.system(size: 10.5, weight: .regular, design: .monospaced))
                 .foregroundStyle(palette.inkMuted)
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.82)
         }
-        .padding(10)
+        .padding(.vertical, 10)
+        .padding(.horizontal, 9)
         .padding(.leading, OptionTheme.accentRailWidth)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(

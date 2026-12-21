@@ -428,6 +428,57 @@ public enum EmbeddedOptionBaseline: Sendable {
     public static func defaultChangelog() -> [OptionChangelogEntry] {
         [
             OptionChangelogEntry(
+                id: "v1.06",
+                version: "1.06",
+                dateISO: "2026-12-21",
+                titleEN: "iPad Pro Workstation 2.0, Keyboard Shortcuts & Pixel Polish",
+                titleZH: "iPad Pro 多标签工作台、快捷键与像素级精修",
+                highlightsEN: [
+                    "Upgraded the iPad Pro 13\" Dual-Pane Symbol Inspector with 4 live tabs: Summary, Chain Surface, Mini Payoff Lab, and inline Notes & Desks.",
+                    "Added full iPadOS hardware keyboard navigation (⌘1–⌘6 lenses, ⌘K search, ⌘E export, ⌘[/⌘] session step, ⌘0 latest, ⌘L language, ⌘T theme) plus a quiet bottom shortcut strip.",
+                    "Resolved all 4 Wave A simulator visual-audit defects across iPad Overview KPIs, Rotation Extremes badges, and dense 1× Scatter Centroid repulsion."
+                ],
+                highlightsZH: [
+                    "iPad Pro 13 英寸双栏右侧透视台升级 4 标签模式：摘要、期权链表面、迷你盈亏图与行内笔记/观察组。",
+                    "新增完整 iPadOS 外接键盘快捷键（⌘1–⌘6 切换镜头、⌘K 搜索、⌘E 导出、⌘[/⌘] 切日、⌘0 最新日、⌘L 中英切换、⌘T 主题切换）与底部静默提示条。",
+                    "修复第一轮真机模拟器审计发现的 4 项细节：iPad 总览 KPI 零截断、轮动极值标签上移、1× 散点质心防重叠排斥与英雄副行去重。"
+                ]
+            ),
+            OptionChangelogEntry(
+                id: "v1.05",
+                version: "1.05",
+                dateISO: "2026-12-21",
+                titleEN: "Export Studio 2.0 & Obsidian-Gold Symbol Share Cards",
+                titleZH: "导出工坊 2.0 与单标的黑金研报分享卡",
+                highlightsEN: [
+                    "Introduced the 1080×1350 (4:5) Obsidian Velvet & Antique Gold Single-Symbol Monograph Share Card renderer with telemetry grid, 60D sparkline, and 13-slot intraday strip.",
+                    "Upgraded Export Studio with a 3-mode live preview switcher covering Daily PNG Sheet, 3-Page Research PDF visual preview, and Single-Symbol Share Card.",
+                    "Added a Custom Briefing Note input to stamp custom analyst commentary onto exported Symbol Cards and reports."
+                ],
+                highlightsZH: [
+                    "全新上线 1080×1350（4:5 竖版）黑金单标的研报分享卡渲染引擎，集成核心指标网格、60 日成交量折线与 13 时段日内节奏条。",
+                    "导出工坊升级三模式实时预览切换：日报长图 PNG、3 页矢量研报 PDF 分页预览与单标的分享卡。",
+                    "新增自定义简报批注输入框，可将个人观点与复盘结论直接印制于分享卡与研报页。"
+                ]
+            ),
+            OptionChangelogEntry(
+                id: "v1.04",
+                version: "1.04",
+                dateISO: "2026-12-21",
+                titleEN: "Option Chain Market-Maker Surface & Payoff Scenario Lab",
+                titleZH: "期权链做市商表面图谱与盈亏情景实验室",
+                highlightsEN: [
+                    "Added institutional Option Chain Surface analytics computing Max Pain, Call/Put OI Walls, Dealer Net GEX, Gamma Flip, ATM IV, and 25Δ Skew.",
+                    "Launched the 3-mode Option Chain Surface Canvas inside OptionChainSheet: OI Walls, diverging Net GEX exposure, and Call/Put IV Smile curve.",
+                    "Upgraded Strategy Payoff Lab with live IV Shift (-30% to +40%) and Days Elapsed (T+N decay) scenario sliders driving theoretical curves and Net Greeks in real time."
+                ],
+                highlightsZH: [
+                    "引擎新增期权链做市商表面量化模型，实时计算最大痛点、看涨/看跌 OI 墙、做市商净 GEX、Gamma 翻转位、平值 IV 与 25Δ 偏度。",
+                    "期权链弹窗上线三视角可视化图谱：OI 持仓墙、红绿分歧净 GEX 柱图与 Call/Put 隐波微笑曲线。",
+                    "盈亏实验室新增波动率变动（-30% 至 +40%）与时间流逝（T+N 衰减）双滑块，实时推演理论盈亏曲线与组合希腊字母。"
+                ]
+            ),
+            OptionChangelogEntry(
                 id: "v1.03",
                 version: "1.03",
                 dateISO: "2026-12-20",

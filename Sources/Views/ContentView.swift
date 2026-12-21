@@ -37,14 +37,21 @@ public struct ContentView: View {
                 editorialMasthead
                 lensNavigationBar
                 mainWorkspaceContent
+
+                if isRegularWidth {
+                    ipadShortcutHintBar
+                }
             }
 
             if let banner = viewModel.transientBannerMessage, banner.isEmpty == false {
                 transientBannerPill(banner)
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 14)
+                    .padding(.bottom, isRegularWidth ? 44 : 14)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+        }
+        .background {
+            sessionKeyboardShortcutBridge
         }
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : OptionTheme.snappySpring, value: viewModel.transientBannerMessage)
         .optionTheme(mode: viewModel.themeMode, systemScheme: colorScheme)
@@ -172,6 +179,7 @@ public struct ContentView: View {
                     identifier: "masthead_theme_btn",
                     action: { viewModel.cycleThemeMode() }
                 )
+                .keyboardShortcut("t", modifiers: .command)
 
                 mastheadPillButton(
                     title: language.toggleButtonTitle,
@@ -179,6 +187,7 @@ public struct ContentView: View {
                     identifier: "masthead_lang_btn",
                     action: { viewModel.toggleLanguage() }
                 )
+                .keyboardShortcut("l", modifiers: .command)
 
                 exportPrimaryButton(compact: false)
             }
@@ -253,6 +262,7 @@ public struct ContentView: View {
                         identifier: "masthead_theme_btn",
                         action: { viewModel.cycleThemeMode() }
                     )
+                    .keyboardShortcut("t", modifiers: .command)
 
                     mastheadPillButton(
                         title: language.toggleButtonTitle,
@@ -261,6 +271,7 @@ public struct ContentView: View {
                         compact: true,
                         action: { viewModel.toggleLanguage() }
                     )
+                    .keyboardShortcut("l", modifiers: .command)
                 }
             }
         }
@@ -398,6 +409,7 @@ public struct ContentView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .keyboardShortcut("e", modifiers: .command)
         .accessibilityIdentifier("masthead_export_btn")
         .accessibilityLabel(L10n.OverviewText.exportPNG(language))
     }
@@ -553,6 +565,7 @@ public struct ContentView: View {
             .frame(minHeight: OptionTheme.minHitTarget)
         }
         .buttonStyle(.plain)
+        .keyboardShortcut(Self.lensShortcutKey(for: lens), modifiers: .command)
         .accessibilityIdentifier(Self.lensAccessibilityIdentifier(for: lens))
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
@@ -692,7 +705,126 @@ public struct ContentView: View {
         .accessibilityIdentifier("transient_banner_toast")
     }
 
+    // MARK: - iPadOS Hardware Keyboard Session Bridge & Regular-Width Hint Bar
+
+    private var sessionKeyboardShortcutBridge: some View {
+        ZStack {
+            Button(L10n.t("上一交易日", "Previous Session", language)) {
+                viewModel.stepSession(by: -1)
+            }
+            .keyboardShortcut("[", modifiers: .command)
+
+            Button(L10n.t("下一交易日", "Next Session", language)) {
+                viewModel.stepSession(by: 1)
+            }
+            .keyboardShortcut("]", modifiers: .command)
+
+            Button(L10n.TradingCalendarText.jumpLatest(language)) {
+                viewModel.jumpToLatestSession()
+            }
+            .keyboardShortcut("0", modifiers: .command)
+        }
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private var ipadShortcutHintBar: some View {
+        VStack(spacing: 0) {
+            HairlineDivider(axis: .horizontal)
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    ipadShortcutPrimaryGroup
+                    Spacer(minLength: 12)
+                    ipadShortcutSecondaryGroup
+                }
+
+                HStack(spacing: 10) {
+                    ipadShortcutPrimaryGroup
+                    Spacer(minLength: 4)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 7)
+            .padding(.bottom, 5)
+            .background(palette.card.ignoresSafeArea(edges: .bottom))
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("ipad_keyboard_shortcut_hint_bar")
+    }
+
+    private var ipadShortcutPrimaryGroup: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "keyboard")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(palette.inkMuted)
+
+            shortcutHintItem("⌘1-6", L10n.t("切换镜头", "Lenses", language))
+            shortcutHintDot
+            shortcutHintItem("⌘K", L10n.t("搜索", "Search", language))
+            shortcutHintDot
+            shortcutHintItem("⌘[/]", L10n.t("切日", "Session", language))
+            shortcutHintDot
+            shortcutHintItem("⌘E", L10n.t("导出", "Export", language))
+        }
+    }
+
+    private var ipadShortcutSecondaryGroup: some View {
+        HStack(spacing: 7) {
+            shortcutHintItem("⌘0", L10n.t("最新", "Latest", language))
+            shortcutHintDot
+            shortcutHintItem("⌘L", L10n.t("语言", "Language", language))
+            shortcutHintDot
+            shortcutHintItem("⌘T", L10n.t("主题", "Theme", language))
+        }
+    }
+
+    private func shortcutHintItem(_ key: String, _ label: String) -> some View {
+        HStack(spacing: 4) {
+            Text(key)
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(palette.isDark ? palette.accentGold : palette.accentGoldSoft)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1.5)
+                .background(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(palette.surfaceElevated)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .strokeBorder(palette.hairline, lineWidth: 0.75)
+                )
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+
+            Text(label)
+                .font(.system(size: 10.5, weight: .medium, design: .default))
+                .foregroundStyle(palette.inkSecondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
+    private var shortcutHintDot: some View {
+        Text("·")
+            .font(.system(size: 10.5, weight: .semibold, design: .default))
+            .foregroundStyle(palette.inkMuted.opacity(0.65))
+    }
+
     // MARK: - Static Pure Formatters & Identifiers
+
+    private static func lensShortcutKey(for lens: OptionLensTab) -> KeyEquivalent {
+        switch lens {
+        case .overview: return "1"
+        case .report: return "2"
+        case .flow: return "3"
+        case .crossDay: return "4"
+        case .intraday: return "5"
+        case .rotation: return "6"
+        }
+    }
 
     private static func lensAccessibilityIdentifier(for lens: OptionLensTab) -> String {
         switch lens {

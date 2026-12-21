@@ -52,6 +52,20 @@ final class OptionBriefUITests: XCTestCase {
     }
 
     @MainActor
+    private func findElement(_ identifier: String, in app: XCUIApplication, timeout: TimeInterval = 8) -> XCUIElement {
+        let button = app.buttons[identifier]
+        if button.exists {
+            return button
+        }
+        let anyMatch = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+        _ = anyMatch.waitForExistence(timeout: timeout)
+        if button.exists {
+            return button
+        }
+        return anyMatch
+    }
+
+    @MainActor
     private func scrollMainPaneUp(in app: XCUIApplication, distanceFraction: CGFloat = 0.50) {
         let window = app.windows.firstMatch
         // x = 0.32 stays safely inside the main lens pane on both iPhone and iPad Dual-Pane
@@ -59,6 +73,18 @@ final class OptionBriefUITests: XCTestCase {
         let endY: CGFloat = max(0.24, startY - distanceFraction)
         let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: startY))
         let end = window.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: endY))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        settleUI(seconds: 0.35)
+    }
+
+    @MainActor
+    private func scrollSheetUp(in app: XCUIApplication, distanceFraction: CGFloat = 0.42) {
+        let window = app.windows.firstMatch
+        // x = 0.50 stays safely centered inside presented sheets on both iPhone and iPad Pro
+        let startY: CGFloat = 0.74
+        let endY: CGFloat = max(0.24, startY - distanceFraction)
+        let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: startY))
+        let end = window.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: endY))
         start.press(forDuration: 0.05, thenDragTo: end)
         settleUI(seconds: 0.35)
     }
@@ -225,7 +251,7 @@ final class OptionBriefUITests: XCTestCase {
 
     @MainActor
     func test02LightIvoryZHOptionChainAndPayoffLabSheets() {
-        // 09: Option Chain & Black-Scholes Greeks Sheet
+        // 09: Option Chain & Market-Maker Surface Sheet (OI Walls / Net GEX / IV Smile)
         let chainApp = launchApp(arguments: [
             "--uitest-light",
             "--uitest-zh",
@@ -233,11 +259,25 @@ final class OptionBriefUITests: XCTestCase {
             "--uitest-sheet=chain"
         ])
         XCTAssertTrue(chainApp.buttons["chain_close_btn"].waitForExistence(timeout: 12))
-        settleUI(seconds: 0.85)
+        XCTAssertTrue(waitForAnyElement("chain_surface_card", in: chainApp, timeout: 8))
+        settleUI(seconds: 0.75)
         capture("09_option_chain", from: chainApp)
+
+        // Switch Market-Maker Surface Canvas to Net GEX & IV Smile modes
+        let gexTab = findElement("chain_surface_gex", in: chainApp, timeout: 6)
+        XCTAssertTrue(gexTab.exists, "chain_surface_gex mode button must exist in OptionChainSheet")
+        safeTap(gexTab)
+        settleUI(seconds: 0.45)
+        capture("09b_option_chain_gex", from: chainApp)
+
+        let ivTab = findElement("chain_surface_iv", in: chainApp, timeout: 6)
+        XCTAssertTrue(ivTab.exists, "chain_surface_iv mode button must exist in OptionChainSheet")
+        safeTap(ivTab)
+        settleUI(seconds: 0.45)
+        capture("09c_option_chain_iv", from: chainApp)
         chainApp.terminate()
 
-        // 10: Strategy Payoff Lab Sheet
+        // 10: Strategy Payoff Lab Sheet + IV Shift & Days Elapsed Scenario Sliders
         let payoffApp = launchApp(arguments: [
             "--uitest-light",
             "--uitest-zh",
@@ -246,13 +286,27 @@ final class OptionBriefUITests: XCTestCase {
         ])
         XCTAssertTrue(payoffApp.buttons["payoff_close_btn"].waitForExistence(timeout: 12))
         XCTAssertTrue(waitForAnyElement("payoff_curve_canvas", in: payoffApp, timeout: 8))
-        settleUI(seconds: 0.85)
+        settleUI(seconds: 0.75)
         capture("10_payoff_lab", from: payoffApp)
+
+        let ivSlider = payoffApp.descendants(matching: .any).matching(identifier: "payoff_iv_slider").firstMatch
+        let dteSlider = payoffApp.descendants(matching: .any).matching(identifier: "payoff_dte_slider").firstMatch
+        let winHeight = max(payoffApp.windows.firstMatch.frame.height, 640.0)
+        for _ in 0..<3 {
+            if ivSlider.exists && dteSlider.exists && dteSlider.frame.maxY > 0 && dteSlider.frame.maxY <= winHeight * 0.94 {
+                break
+            }
+            scrollSheetUp(in: payoffApp, distanceFraction: isRunningOnPad(payoffApp) ? 0.30 : 0.42)
+        }
+        XCTAssertTrue(ivSlider.waitForExistence(timeout: 6), "payoff_iv_slider must exist in PayoffLabSheet")
+        XCTAssertTrue(dteSlider.waitForExistence(timeout: 6), "payoff_dte_slider must exist in PayoffLabSheet")
+        settleUI(seconds: 0.45)
+        capture("10b_payoff_lab_scenarios", from: payoffApp)
     }
 
     @MainActor
     func test03LightIvoryZHExportStudioAndMassiveSettingsSheets() {
-        // 11: Native PNG / PDF Export Studio Sheet
+        // 11: Export Studio 2.0 — 3-Mode Preview Switcher (Daily PNG / 3-Page PDF / Obsidian-Gold Symbol Card)
         let exportApp = launchApp(arguments: [
             "--uitest-light",
             "--uitest-zh",
@@ -260,9 +314,26 @@ final class OptionBriefUITests: XCTestCase {
         ])
         XCTAssertTrue(exportApp.buttons["export_close_btn"].waitForExistence(timeout: 12))
         XCTAssertTrue(exportApp.buttons["export_png_btn"].waitForExistence(timeout: 8))
+        let sheetTab = findElement("export_preview_sheet", in: exportApp, timeout: 6)
+        XCTAssertTrue(sheetTab.exists, "export_preview_sheet tab must exist in ExportStudioSheet")
         // Allow async Daily Sheet PNG preview render to settle
-        settleUI(seconds: 1.4)
+        settleUI(seconds: 1.25)
         capture("11_export_studio", from: exportApp)
+
+        // Switch to 3-Page PDF visual summary preview
+        let pdfTab = findElement("export_preview_pdf", in: exportApp, timeout: 6)
+        XCTAssertTrue(pdfTab.exists, "export_preview_pdf tab must exist in ExportStudioSheet")
+        safeTap(pdfTab)
+        settleUI(seconds: 0.55)
+        capture("11b_export_pdf_preview", from: exportApp)
+
+        // Switch to 1080x1350 Single-Symbol Monograph Share Card preview
+        let cardTab = findElement("export_preview_card", in: exportApp, timeout: 6)
+        XCTAssertTrue(cardTab.exists, "export_preview_card tab must exist in ExportStudioSheet")
+        safeTap(cardTab)
+        XCTAssertTrue(exportApp.buttons["export_symbol_card_btn"].waitForExistence(timeout: 8))
+        settleUI(seconds: 1.25)
+        capture("11c_export_symbol_card", from: exportApp)
         exportApp.terminate()
 
         // 12: Massive.com Live Settings & Preferences Sheet — assert above-the-fold mode card
@@ -328,7 +399,7 @@ final class OptionBriefUITests: XCTestCase {
             return
         }
 
-        // iPad 01: Dual-Pane Overview + Symbol Quick Inspector (Light Ivory ZH)
+        // iPad 01: Dual-Pane Overview + Multi-Tab Symbol Quick Inspector (Light Ivory ZH)
         let lightApp = launchApp(arguments: [
             "--uitest-light",
             "--uitest-zh",
@@ -338,8 +409,29 @@ final class OptionBriefUITests: XCTestCase {
         XCTAssertTrue(isRunningOnPad(lightApp))
         XCTAssertTrue(lightApp.buttons["overview_kpi_current_day"].waitForExistence(timeout: 10))
         XCTAssertTrue(waitForAnyElement("ipad_symbol_inspector_pane", in: lightApp, timeout: 10))
-        settleUI(seconds: 0.8)
+        let summaryTab = findElement("inspector_tab_summary", in: lightApp, timeout: 6)
+        XCTAssertTrue(summaryTab.exists, "inspector_tab_summary must exist in iPad Dual-Pane Inspector")
+        settleUI(seconds: 0.75)
         capture("ipad_01_overview_light", from: lightApp)
+
+        // Cycle through Chain Surface, Mini Payoff, and Inline Notes tabs in the iPad right inspector pane
+        let chainTab = findElement("inspector_tab_chain", in: lightApp, timeout: 6)
+        XCTAssertTrue(chainTab.exists, "inspector_tab_chain must exist in iPad Dual-Pane Inspector")
+        safeTap(chainTab)
+        settleUI(seconds: 0.55)
+        capture("ipad_01b_inspector_chain", from: lightApp)
+
+        let payoffTab = findElement("inspector_tab_payoff", in: lightApp, timeout: 6)
+        XCTAssertTrue(payoffTab.exists, "inspector_tab_payoff must exist in iPad Dual-Pane Inspector")
+        safeTap(payoffTab)
+        settleUI(seconds: 0.55)
+        capture("ipad_01c_inspector_payoff", from: lightApp)
+
+        let notesTab = findElement("inspector_tab_notes", in: lightApp, timeout: 6)
+        XCTAssertTrue(notesTab.exists, "inspector_tab_notes must exist in iPad Dual-Pane Inspector")
+        safeTap(notesTab)
+        settleUI(seconds: 0.50)
+        capture("ipad_01d_inspector_notes", from: lightApp)
         lightApp.terminate()
 
         // iPad 02 & 03: Dual-Pane Flow & Rotation + Symbol Quick Inspector (Dark Obsidian EN)

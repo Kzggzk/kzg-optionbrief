@@ -824,6 +824,8 @@ public struct OptionChainSheet: View {
 
     @State private var selectedExpiry: String = ""
     @State private var sideFilter: ChainSideFilter = .all
+    @State private var surfaceMode: OptionChainSurfaceMode = .oiWalls
+    @State private var scrubbedSurfaceIndex: Int? = nil
 
     public init(viewModel: OptionBriefViewModel, symbol: String) {
         self.viewModel = viewModel
@@ -862,17 +864,20 @@ public struct OptionChainSheet: View {
         return expirations.first ?? ""
     }
 
+    private var filteredExpiryChain: [OptionContractChainItem] {
+        allContracts.filter { item in
+            activeExpiry.isEmpty || item.expirationISO == activeExpiry
+        }
+    }
+
     private var filteredContracts: [OptionContractChainItem] {
-        allContracts
+        filteredExpiryChain
             .filter { item in
-                let expMatch = activeExpiry.isEmpty || item.expirationISO == activeExpiry
-                let sideMatch: Bool
                 switch sideFilter {
-                case .all: sideMatch = true
-                case .calls: sideMatch = item.isCall
-                case .puts: sideMatch = item.isCall == false
+                case .all: return true
+                case .calls: return item.isCall
+                case .puts: return item.isCall == false
                 }
-                return expMatch && sideMatch
             }
             .sorted { lhs, rhs in
                 if lhs.strike != rhs.strike {
@@ -886,6 +891,10 @@ public struct OptionChainSheet: View {
         viewModel.spotPrice(for: resolvedSymbol)
     }
 
+    private var surfaceResult: OptionChainSurfaceResult {
+        OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: filteredExpiryChain, spot: spotPrice)
+    }
+
     private var isShowingLiveMassive: Bool {
         viewModel.dataSourceMode.isLive
             && (viewModel.liveChains[resolvedSymbol]?.isEmpty == false)
@@ -893,11 +902,13 @@ public struct OptionChainSheet: View {
     }
 
     public var body: some View {
+        let surface = surfaceResult
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     chainStatusHeader
                     expirySelectorStrip
+                    marketMakerSurfaceCard(surface: surface)
                     sideFilterBar
                     if let errorMsg = viewModel.lastChainError {
                         Text(errorMsg)
@@ -1007,6 +1018,7 @@ public struct OptionChainSheet: View {
                     Button {
                         HapticsManager.shared.playFilterToggle()
                         selectedExpiry = exp
+                        scrubbedSurfaceIndex = nil
                     } label: {
                         Text(exp)
                             .font(OptionTypography.monoTableBold)
@@ -1027,6 +1039,277 @@ public struct OptionChainSheet: View {
                 }
             }
         }
+    }
+
+    // MARK: v1.04 Market-Maker Surface Card (OI Walls / Net GEX / IV Smile)
+
+    private func marketMakerSurfaceCard(surface: OptionChainSurfaceResult) -> some View {
+        let isRegular = horizontalSizeClass == .regular
+        let kpiCols = Array(repeating: GridItem(.flexible(), spacing: 8), count: isRegular ? 4 : 2)
+        let isPositiveGEX = surface.totalNetGEXMillions >= 0.0
+        let regimeText = isPositiveGEX
+            ? L10n.t("+GEX 稳压", "+GEX Dampen", lang)
+            : L10n.t("-GEX 放大", "-GEX Amplify", lang)
+        let maxPainDeltaPct: Double = spotPrice > 1e-6
+            ? OptionAnalyticsEngine.finite(((surface.maxPainStrike - spotPrice) / spotPrice) * 100.0)
+            : 0.0
+
+        let scrubbedMetric: StrikeWallMetric? = {
+            guard let idx = scrubbedSurfaceIndex, surface.strikes.indices.contains(idx) else { return nil }
+            return surface.strikes[idx]
+        }()
+
+        let headerDetail: String = {
+            if let m = scrubbedMetric {
+                let kStr = formatStrikePrice(m.strike)
+                switch surfaceMode {
+                case .oiWalls:
+                    return "\(kStr) · C \(formatCompactInt(m.callOI)) / P \(formatCompactInt(m.putOI))"
+                case .netGEX:
+                    return "\(kStr) · GEX \(formatSignedGEX(m.netGEXMillions))"
+                case .ivSmile:
+                    let cStr = m.callIV.map { String(format: "%.1f%%", $0) } ?? "—"
+                    let pStr = m.putIV.map { String(format: "%.1f%%", $0) } ?? "—"
+                    return "\(kStr) · C \(cStr) / P \(pStr)"
+                }
+            }
+            let pcRatioStr = String(format: "%.2f", OptionAnalyticsEngine.finite(surface.putCallOIRatio))
+            let gexStr = formatSignedGEX(surface.totalNetGEXMillions)
+            return "\(activeExpiry) · P/C OI \(pcRatioStr) · Net \(gexStr)"
+        }()
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.t("做市商期权曲面", "MARKET-MAKER SURFACE", lang))
+                        .font(OptionTypography.eyebrow)
+                        .foregroundStyle(palette.inkMuted)
+                    Text(headerDetail)
+                        .font(OptionTypography.monoTableBold)
+                        .monospacedDigit()
+                        .foregroundStyle(scrubbedMetric != nil ? palette.accentGold : palette.inkPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                Spacer(minLength: 6)
+                EditorialBadge(
+                    regimeText,
+                    tone: isPositiveGEX ? .positive : .bullish,
+                    isMonospaced: true
+                )
+            }
+
+            LazyVGrid(columns: kpiCols, spacing: 8) {
+                surfaceKPIPill(
+                    title: L10n.t("最大痛点", "Max Pain", lang),
+                    value: formatStrikePrice(surface.maxPainStrike),
+                    sub: "\(L10n.t("较现价", "vs Spot", lang)) \(OptionAnalyticsEngine.safeFormatPct(maxPainDeltaPct))",
+                    valueColor: palette.isDark ? palette.accentGold : palette.accentGoldSoft
+                )
+
+                surfaceKPIPill(
+                    title: L10n.t("伽马翻转", "Gamma Flip", lang),
+                    value: formatStrikePrice(surface.gammaFlipStrike),
+                    sub: "GEX \(formatSignedGEX(surface.totalNetGEXMillions))",
+                    valueColor: isPositiveGEX ? palette.positiveEmerald : palette.bullishTerracotta
+                )
+
+                surfaceWallKPIPill(
+                    callWall: formatStrikePrice(surface.callWallStrike),
+                    putWall: formatStrikePrice(surface.putWallStrike),
+                    pcRatio: String(format: "%.2f", OptionAnalyticsEngine.finite(surface.putCallOIRatio))
+                )
+
+                surfaceKPIPill(
+                    title: L10n.t("平值 IV & 偏度", "ATM IV & Skew", lang),
+                    value: String(format: "%.1f%%", OptionAnalyticsEngine.finite(surface.atmIVPct)),
+                    sub: "25Δ \(String(format: "%+.1fpt", OptionAnalyticsEngine.finite(surface.skew25DeltaPct)))",
+                    valueColor: palette.bearishCobalt
+                )
+            }
+
+            HStack(spacing: 6) {
+                surfaceModeButton(
+                    .oiWalls,
+                    title: L10n.t("OI 持仓墙", "OI Walls", lang),
+                    id: "chain_surface_oi"
+                )
+                surfaceModeButton(
+                    .netGEX,
+                    title: L10n.t("GEX 伽马暴露", "Net GEX", lang),
+                    id: "chain_surface_gex"
+                )
+                surfaceModeButton(
+                    .ivSmile,
+                    title: L10n.t("IV 微笑", "IV Smile", lang),
+                    id: "chain_surface_iv"
+                )
+            }
+
+            OptionChainSurfaceCanvas(
+                surface: surface,
+                spotPrice: spotPrice,
+                mode: surfaceMode,
+                palette: palette,
+                allowScrub: true,
+                scrubIndex: $scrubbedSurfaceIndex
+            )
+            .frame(height: isRegular ? 182 : 148)
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(palette.hairlineStrong, lineWidth: 1)
+            )
+
+            surfaceLegendBar
+        }
+        .editorialCard(accent: .gold, padding: 12)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chain_surface_card")
+    }
+
+    private func surfaceKPIPill(
+        title: String,
+        value: String,
+        sub: String,
+        valueColor: Color
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(OptionTypography.micro)
+                .foregroundStyle(palette.inkMuted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text(value)
+                .font(OptionTypography.monoMetric)
+                .monospacedDigit()
+                .foregroundStyle(valueColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.76)
+            Text(sub)
+                .font(OptionTypography.monoMicro)
+                .monospacedDigit()
+                .foregroundStyle(palette.inkSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(palette.surfaceElevated)
+        )
+    }
+
+    private func surfaceWallKPIPill(callWall: String, putWall: String, pcRatio: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(L10n.t("看涨 / 看跌墙", "Call / Put Wall", lang))
+                .font(OptionTypography.micro)
+                .foregroundStyle(palette.inkMuted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            HStack(spacing: 4) {
+                Text("C \(callWall)")
+                    .foregroundStyle(palette.bullishTerracotta)
+                Text("/")
+                    .foregroundStyle(palette.inkMuted)
+                Text("P \(putWall)")
+                    .foregroundStyle(palette.bearishCobalt)
+            }
+            .font(OptionTypography.monoTableBold)
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.72)
+            Text("P/C OI \(pcRatio)")
+                .font(OptionTypography.monoMicro)
+                .monospacedDigit()
+                .foregroundStyle(palette.inkSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(palette.surfaceElevated)
+        )
+    }
+
+    private func surfaceModeButton(_ target: OptionChainSurfaceMode, title: String, id: String) -> some View {
+        let isSelected = surfaceMode == target
+        return Button {
+            HapticsManager.shared.playFilterToggle()
+            surfaceMode = target
+            scrubbedSurfaceIndex = nil
+        } label: {
+            Text(title)
+                .font(OptionTypography.eyebrow)
+                .foregroundStyle(isSelected ? palette.accentGoldInk : palette.inkSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+                .padding(.horizontal, 6)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 34)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(isSelected ? palette.accentGold : palette.surfaceElevated)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(isSelected ? palette.accentGold : palette.hairline, lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
+    }
+
+    private var surfaceLegendBar: some View {
+        HStack(spacing: 10) {
+            switch surfaceMode {
+            case .oiWalls:
+                surfaceLegendItem(color: palette.bullishTerracotta, text: L10n.t("Call OI", "Call OI", lang))
+                surfaceLegendItem(color: palette.bearishCobalt, text: L10n.t("Put OI", "Put OI", lang))
+                surfaceLegendItem(color: palette.accentGold, text: L10n.t("最大痛点", "Max Pain", lang))
+            case .netGEX:
+                surfaceLegendItem(color: palette.positiveEmerald, text: L10n.t("正 GEX", "+GEX", lang))
+                surfaceLegendItem(color: palette.bullishTerracotta, text: L10n.t("负 GEX", "-GEX", lang))
+                surfaceLegendItem(color: palette.accentGold, text: L10n.t("伽马翻转", "Gamma Flip", lang))
+            case .ivSmile:
+                surfaceLegendItem(color: palette.bullishTerracotta, text: "Call IV")
+                surfaceLegendItem(color: palette.bearishCobalt, text: "Put IV")
+                surfaceLegendItem(color: palette.inkMuted, text: L10n.t("现价", "Spot", lang))
+            }
+            Spacer(minLength: 4)
+            Text(L10n.t("拖动读数", "Drag to inspect", lang))
+                .font(OptionTypography.micro)
+                .foregroundStyle(palette.inkMuted)
+                .lineLimit(1)
+        }
+    }
+
+    private func surfaceLegendItem(color: Color, text: String) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 6.5, height: 6.5)
+            Text(text)
+                .font(OptionTypography.micro)
+                .foregroundStyle(palette.inkMuted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+    }
+
+    private func formatStrikePrice(_ strike: Double) -> String {
+        let safe = OptionAnalyticsEngine.finite(strike)
+        let decimals = abs(safe.truncatingRemainder(dividingBy: 1.0)) < 1e-4 ? 0 : 1
+        return OptionAnalyticsEngine.safeFormatCurrency(safe, decimals: decimals)
+    }
+
+    private func formatSignedGEX(_ millions: Double) -> String {
+        let safe = OptionAnalyticsEngine.finite(millions)
+        let sign = safe > 0.0 ? "+" : ""
+        return "\(sign)\(OptionAnalyticsEngine.safeFormatPremium(millions: safe))"
     }
 
     private var sideFilterBar: some View {
@@ -1188,6 +1471,8 @@ public struct PayoffLabSheet: View {
 
     @State private var selectedPreset: PayoffStrategyPreset = .bullCallSpread
     @State private var scrubPointIndex: Int? = nil
+    @State private var ivShiftPct: Double = 0.0
+    @State private var daysElapsed: Double = 0.0
 
     public init(viewModel: OptionBriefViewModel, symbol: String) {
         self.viewModel = viewModel
@@ -1222,15 +1507,43 @@ public struct PayoffLabSheet: View {
         return 0.5
     }
 
+    private var maxLegDTE: Double {
+        let maxDTE = viewModel.payoffLegs.map { max(0.0, OptionAnalyticsEngine.finite($0.dteDays)) }.max() ?? 21.0
+        return max(1.0, maxDTE.rounded())
+    }
+
+    private var clampedDaysElapsed: Double {
+        min(max(0.0, daysElapsed), maxLegDTE)
+    }
+
+    private var remainingDTE: Double {
+        max(0.0, maxLegDTE - clampedDaysElapsed)
+    }
+
+    private var scenarioCurveTag: String {
+        let elapsedInt = Int(clampedDaysElapsed.rounded())
+        return "T+\(elapsedInt)"
+    }
+
+    private var hasScenarioAdjustment: Bool {
+        abs(ivShiftPct) >= 0.5 || clampedDaysElapsed >= 0.5
+    }
+
     private var payoffResult: PayoffCurveResult {
-        viewModel.currentPayoffResult(steps: 81)
+        OptionAnalyticsEngine.payoffCurveWithScenario(
+            legs: viewModel.payoffLegs,
+            spot: effectiveSpot,
+            ivShiftPct: ivShiftPct,
+            daysElapsed: clampedDaysElapsed,
+            steps: 81
+        )
     }
 
     public var body: some View {
         let result = payoffResult
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
                     presetPickerSection
                     payoffCurveCard(result: result)
                     riskAndGreeksSummarySection(result: result)
@@ -1251,6 +1564,8 @@ public struct PayoffLabSheet: View {
                                 viewModel.loadDefaultPayoffStrategy(for: tickerRow.symbol)
                                 selectedPreset = .bullCallSpread
                                 scrubPointIndex = nil
+                                ivShiftPct = 0.0
+                                daysElapsed = 0.0
                             }
                         }
                     } label: {
@@ -1298,6 +1613,9 @@ public struct PayoffLabSheet: View {
                             selectedPreset = preset
                             scrubPointIndex = nil
                             viewModel.applyPayoffPreset(preset, for: activeSymbol)
+                            if daysElapsed > maxLegDTE {
+                                daysElapsed = maxLegDTE
+                            }
                         } label: {
                             Text(preset.title(for: lang))
                                 .font(OptionTypography.eyebrow)
@@ -1326,11 +1644,14 @@ public struct PayoffLabSheet: View {
             guard let idx = scrubPointIndex, result.points.indices.contains(idx) else { return nil }
             return result.points[idx]
         }()
+        let curveTag = scenarioCurveTag
+        let ivInt = Int(ivShiftPct.rounded())
+        let ivBadgeText = ivInt > 0 ? "IV +\(ivInt)%" : "IV \(ivInt)%"
 
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(L10n.t("到期 vs T+0 理论盈亏曲线", "EXPIRATION VS T+0 PAYOFF CURVE", lang))
+                    Text(L10n.t("到期 vs \(curveTag) 理论盈亏曲线", "EXPIRATION VS \(curveTag) PAYOFF CURVE", lang))
                         .font(OptionTypography.eyebrow)
                         .foregroundStyle(palette.inkMuted)
                     if let pt = activePoint {
@@ -1343,19 +1664,30 @@ public struct PayoffLabSheet: View {
                                 .font(OptionTypography.monoTableBold)
                                 .monospacedDigit()
                                 .foregroundStyle(pt.expirationPnL >= 0 ? palette.positiveEmerald : palette.bullishTerracotta)
-                            Text("T+0 \(signedDollar(pt.currentPnL))")
+                            Text("\(curveTag) \(signedDollar(pt.currentPnL))")
                                 .font(OptionTypography.monoTable)
                                 .monospacedDigit()
                                 .foregroundStyle(palette.isDark ? palette.accentGold : palette.accentGoldSoft)
                         }
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
                     } else {
                         Text("\(L10n.PayoffLabText.underlyingSpot(lang)) \(OptionAnalyticsEngine.safeFormatCurrency(effectiveSpot)) · \(L10n.t("拖动十字线测算盈亏", "Drag crosshair to inspect P&L", lang))")
                             .font(OptionTypography.monoTable)
                             .monospacedDigit()
                             .foregroundStyle(palette.inkSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
                 }
-                Spacer()
+                Spacer(minLength: 4)
+                if hasScenarioAdjustment {
+                    EditorialBadge(
+                        abs(ivShiftPct) >= 0.5 ? "\(curveTag) · \(ivBadgeText)" : "\(curveTag)D",
+                        tone: .gold,
+                        isMonospaced: true
+                    )
+                }
             }
 
             PayoffCurveCanvas(
@@ -1364,7 +1696,7 @@ public struct PayoffLabSheet: View {
                 palette: palette,
                 scrubIndex: $scrubPointIndex
             )
-            .frame(height: horizontalSizeClass == .regular ? 260 : 210)
+            .frame(height: horizontalSizeClass == .regular ? 252 : 200)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -1375,12 +1707,12 @@ public struct PayoffLabSheet: View {
             HStack(spacing: 14) {
                 legendDot(color: palette.positiveEmerald, label: L10n.t("盈利区间", "Profit", lang))
                 legendDot(color: palette.bullishTerracotta, label: L10n.t("亏损区间", "Loss", lang))
-                legendDot(color: palette.accentGold, label: L10n.t("T+0 理论(虚线) / 平衡点", "T+0 Dashed / Breakeven", lang))
+                legendDot(color: palette.accentGold, label: L10n.t("\(curveTag) 理论(虚线) / 平衡点", "\(curveTag) Dashed / Breakeven", lang))
             }
             .font(OptionTypography.micro)
             .foregroundStyle(palette.inkMuted)
         }
-        .editorialCard(accent: .gold, padding: 14)
+        .editorialCard(accent: .gold, padding: 13)
     }
 
     private func legendDot(color: Color, label: String) -> some View {
@@ -1484,29 +1816,156 @@ public struct PayoffLabSheet: View {
             }
         )
 
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(L10n.PayoffLabText.underlyingSpot(lang).uppercased())
-                    .font(OptionTypography.eyebrow)
-                    .foregroundStyle(palette.inkMuted)
-                Spacer()
-                Text(OptionAnalyticsEngine.safeFormatCurrency(effectiveSpot))
-                    .font(OptionTypography.monoMetric)
-                    .monospacedDigit()
-                    .foregroundStyle(palette.inkPrimary)
-                if viewModel.payoffSpotOverride != nil {
-                    Button(L10n.CommonText.reset(lang)) {
-                        HapticsManager.shared.playZeroDetent()
-                        viewModel.payoffSpotOverride = nil
-                    }
-                    .font(OptionTypography.eyebrow)
-                    .foregroundStyle(palette.accentGold)
+        let ivBinding = Binding<Double>(
+            get: { min(max(ivShiftPct, -30.0), 40.0) },
+            set: { newVal in
+                let snapped = newVal.rounded()
+                if snapped == 0.0 && ivShiftPct != 0.0 {
+                    HapticsManager.shared.playZeroDetent()
+                } else if snapped != ivShiftPct {
+                    HapticsManager.shared.playSliderDetent(intensity: 0.45)
                 }
+                ivShiftPct = snapped
             }
-            Slider(value: spotBinding, in: lowerSpot...upperSpot)
-                .tint(palette.accentGold)
+        )
+
+        let dteMax = maxLegDTE
+        let dteBinding = Binding<Double>(
+            get: { min(max(daysElapsed, 0.0), dteMax) },
+            set: { newVal in
+                let snapped = newVal.rounded()
+                if snapped == 0.0 && daysElapsed != 0.0 {
+                    HapticsManager.shared.playZeroDetent()
+                } else if snapped != daysElapsed {
+                    HapticsManager.shared.playSliderDetent(intensity: 0.45)
+                }
+                daysElapsed = snapped
+            }
+        )
+
+        let ivInt = Int(ivShiftPct.rounded())
+        let ivValueText = ivInt > 0 ? "+\(ivInt)%" : "\(ivInt)%"
+        let ivValueColor: Color = ivInt > 0
+            ? palette.bullishTerracotta
+            : (ivInt < 0 ? palette.bearishCobalt : palette.inkPrimary)
+        let elapsedInt = Int(clampedDaysElapsed.rounded())
+        let remInt = Int(remainingDTE.rounded())
+
+        return VStack(alignment: .leading, spacing: 10) {
+            // 1. Underlying Spot Slider
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(L10n.PayoffLabText.underlyingSpot(lang).uppercased())
+                        .font(OptionTypography.eyebrow)
+                        .foregroundStyle(palette.inkMuted)
+                    Spacer()
+                    Text(OptionAnalyticsEngine.safeFormatCurrency(effectiveSpot))
+                        .font(OptionTypography.monoMetric)
+                        .monospacedDigit()
+                        .foregroundStyle(palette.inkPrimary)
+                    if viewModel.payoffSpotOverride != nil {
+                        scenarioResetPill(title: L10n.CommonText.reset(lang), id: "payoff_spot_reset_btn") {
+                            HapticsManager.shared.playZeroDetent()
+                            viewModel.payoffSpotOverride = nil
+                        }
+                    }
+                }
+                Slider(value: spotBinding, in: lowerSpot...upperSpot)
+                    .tint(palette.accentGold)
+            }
+
+            HairlineDivider()
+
+            // 2. IV Shift Scenario Slider (-30% to +40%, step 1%)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(L10n.t("IV 变动", "IV SHIFT", lang))
+                        .font(OptionTypography.eyebrow)
+                        .foregroundStyle(palette.inkMuted)
+                    Spacer()
+                    Text(ivValueText)
+                        .font(OptionTypography.monoMetric)
+                        .monospacedDigit()
+                        .foregroundStyle(ivValueColor)
+                    scenarioResetPill(
+                        title: ivInt == 0 ? "0%" : L10n.CommonText.reset(lang),
+                        id: "payoff_iv_reset_btn",
+                        isActive: ivInt != 0
+                    ) {
+                        HapticsManager.shared.playZeroDetent()
+                        ivShiftPct = 0.0
+                    }
+                }
+                Slider(value: ivBinding, in: -30.0...40.0, step: 1.0)
+                    .tint(ivInt >= 0 ? palette.bullishTerracotta : palette.bearishCobalt)
+                    .accessibilityIdentifier("payoff_iv_slider")
+                HStack {
+                    Text("-30%")
+                    Spacer()
+                    Text("0%")
+                    Spacer()
+                    Text("+40%")
+                }
+                .font(OptionTypography.monoMicro)
+                .foregroundStyle(palette.inkMuted)
+            }
+
+            HairlineDivider()
+
+            // 3. Days Elapsed / Time Decay Slider (0D to max leg DTE)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(L10n.t("时间流逝", "DAYS ELAPSED", lang))
+                        .font(OptionTypography.eyebrow)
+                        .foregroundStyle(palette.inkMuted)
+                    Spacer()
+                    Text("+\(elapsedInt)D · \(L10n.t("剩余", "Rem", lang)) \(remInt)D")
+                        .font(OptionTypography.monoTableBold)
+                        .monospacedDigit()
+                        .foregroundStyle(elapsedInt > 0 ? palette.accentGold : palette.inkPrimary)
+                    if elapsedInt > 0 {
+                        scenarioResetPill(title: "0D", id: "payoff_dte_reset_btn", isActive: true) {
+                            HapticsManager.shared.playZeroDetent()
+                            daysElapsed = 0.0
+                        }
+                    }
+                }
+                Slider(value: dteBinding, in: 0.0...dteMax, step: 1.0)
+                    .tint(palette.accentGold)
+                    .accessibilityIdentifier("payoff_dte_slider")
+                HStack {
+                    Text("T+0")
+                    Spacer()
+                    Text("\(L10n.t("到期", "Expiry", lang)) \(Int(dteMax))D")
+                }
+                .font(OptionTypography.monoMicro)
+                .foregroundStyle(palette.inkMuted)
+            }
         }
-        .editorialCard(accent: .none, padding: 12)
+        .editorialCard(accent: hasScenarioAdjustment ? .gold : .none, padding: 12)
+    }
+
+    private func scenarioResetPill(
+        title: String,
+        id: String,
+        isActive: Bool = true,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(OptionTypography.monoMicro)
+                .monospacedDigit()
+                .foregroundStyle(isActive ? palette.accentGoldInk : palette.inkMuted)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule()
+                        .fill(isActive ? palette.accentGold : palette.surfaceElevated)
+                )
+        }
+        .buttonStyle(.plain)
+        .disabled(isActive == false)
+        .accessibilityIdentifier(id)
     }
 
     private var legsEditorSection: some View {
@@ -2113,6 +2572,23 @@ public struct SymbolQuickInspectorPane: View {
     @ObservedObject var viewModel: OptionBriefViewModel
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum InspectorTab: String, CaseIterable, Identifiable {
+        case summary
+        case chain
+        case payoff
+        case notes
+
+        var id: String { rawValue }
+    }
+
+    @State private var selectedTab: InspectorTab = .summary
+    @State private var inspectorChainSurfaceMode: OptionChainSurfaceMode = .oiWalls
+    @State private var inspectorPreset: PayoffStrategyPreset = .bullCallSpread
+    @State private var inspectorPayoffScrub: Int? = nil
+    @State private var inspectorNoteDraft: String = ""
+    @State private var inspectorNoteSaved: Bool = false
 
     public init(viewModel: OptionBriefViewModel) {
         self.viewModel = viewModel
@@ -2139,16 +2615,626 @@ public struct SymbolQuickInspectorPane: View {
             VStack(alignment: .leading, spacing: 12) {
                 deskSwitcherCard
                 focusedHeaderCard
-                metricsQuadCard
-                sparklinePreviewCard
-                hottestContractMiniCard
-                actionButtonsGrid
-                workspaceUtilityLinks
+                inspectorTabSelectorBar
+
+                switch selectedTab {
+                case .summary:
+                    summaryTabContent
+                case .chain:
+                    chainTabContent
+                case .payoff:
+                    payoffTabContent
+                case .notes:
+                    notesTabContent
+                }
             }
             .padding(14)
         }
         .background(palette.canvas)
+        .onAppear {
+            inspectorNoteDraft = viewModel.noteText(for: row.symbol)
+        }
+        .onChange(of: row.symbol) { _, newSymbol in
+            inspectorNoteDraft = viewModel.noteText(for: newSymbol)
+            inspectorNoteSaved = false
+            inspectorPayoffScrub = nil
+        }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ipad_symbol_inspector_pane")
+    }
+
+    // MARK: v1.06 4-Tab Pill Selector
+
+    private var inspectorTabSelectorBar: some View {
+        HStack(spacing: 4) {
+            inspectorTabPill(
+                .summary,
+                title: L10n.t("概览", "Summary", lang),
+                id: "inspector_tab_summary"
+            )
+            inspectorTabPill(
+                .chain,
+                title: L10n.t("期权链", "Chain", lang),
+                id: "inspector_tab_chain"
+            )
+            inspectorTabPill(
+                .payoff,
+                title: L10n.t("盈亏", "Payoff", lang),
+                id: "inspector_tab_payoff"
+            )
+            inspectorTabPill(
+                .notes,
+                title: L10n.t("笔记", "Notes", lang),
+                id: "inspector_tab_notes"
+            )
+        }
+        .padding(4)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(palette.surfaceElevated)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(palette.hairline, lineWidth: 1)
+        )
+    }
+
+    private func inspectorTabPill(_ tab: InspectorTab, title: String, id: String) -> some View {
+        let isSelected = selectedTab == tab
+        return Button {
+            HapticsManager.shared.playFilterToggle()
+            withAnimation(reduceMotion ? .easeInOut(duration: 0.14) : OptionTheme.snappySpring) {
+                selectedTab = tab
+            }
+            if tab == .notes {
+                inspectorNoteDraft = viewModel.noteText(for: row.symbol)
+                inspectorNoteSaved = false
+            }
+        } label: {
+            Text(title)
+                .font(OptionTypography.eyebrow)
+                .foregroundStyle(isSelected ? palette.accentGoldInk : palette.inkSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.76)
+                .padding(.horizontal, 4)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 34)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(isSelected ? palette.accentGold : Color.clear)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
+    }
+
+    // MARK: Tab 1 — Summary
+
+    private var summaryTabContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            metricsQuadCard
+            sparklinePreviewCard
+            hottestContractMiniCard
+            actionButtonsGrid
+            workspaceUtilityLinks
+        }
+    }
+
+    // MARK: Tab 2 — Live Compact Chain (OI Walls / Max Pain / Gamma Flip + Top 5 ATM Strikes)
+
+    private var chainTabContent: some View {
+        let spot = viewModel.spotPrice(for: row.symbol)
+        let fullChain = viewModel.optionChain(for: row.symbol)
+        let frontExpiry = Array(Set(fullChain.map(\.expirationISO))).sorted().first ?? ""
+        let expiryChain = fullChain.filter { frontExpiry.isEmpty || $0.expirationISO == frontExpiry }
+        let surface = OptionAnalyticsEngine.optionChainSurfaceAnalytics(chain: expiryChain, spot: spot)
+
+        let top5ATM: [StrikeWallMetric] = Array(
+            surface.strikes
+                .sorted { abs($0.strike - spot) < abs($1.strike - spot) }
+                .prefix(5)
+        ).sorted { $0.strike < $1.strike }
+
+        let nearestATMStrike = top5ATM.min { abs($0.strike - spot) < abs($1.strike - spot) }?.strike ?? spot
+        let isPositiveGEX = surface.totalNetGEXMillions >= 0.0
+        let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+
+        return VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(L10n.t("曲面定位", "SURFACE LEVELS", lang))
+                        .font(OptionTypography.eyebrow)
+                        .foregroundStyle(palette.inkMuted)
+                    Spacer()
+                    if frontExpiry.isEmpty == false {
+                        EditorialBadge(frontExpiry, tone: .gold, isMonospaced: true)
+                    }
+                }
+
+                LazyVGrid(columns: cols, spacing: 8) {
+                    inspectorMetricTile(
+                        label: L10n.t("最大痛点", "Max Pain", lang),
+                        value: formatInspectorStrike(surface.maxPainStrike),
+                        sub: "P/C OI \(String(format: "%.2f", OptionAnalyticsEngine.finite(surface.putCallOIRatio)))",
+                        subColor: palette.inkSecondary
+                    )
+                    inspectorMetricTile(
+                        label: L10n.t("伽马翻转", "Gamma Flip", lang),
+                        value: formatInspectorStrike(surface.gammaFlipStrike),
+                        sub: formatInspectorSignedGEX(surface.totalNetGEXMillions),
+                        subColor: isPositiveGEX ? palette.positiveEmerald : palette.bullishTerracotta
+                    )
+                    inspectorMetricTile(
+                        label: L10n.t("看涨 / 看跌墙", "Call / Put Wall", lang),
+                        value: "C \(formatInspectorStrike(surface.callWallStrike))",
+                        sub: "P \(formatInspectorStrike(surface.putWallStrike))",
+                        subColor: palette.bearishCobalt
+                    )
+                    inspectorMetricTile(
+                        label: L10n.t("平值 IV & 偏度", "ATM IV & Skew", lang),
+                        value: String(format: "%.1f%%", OptionAnalyticsEngine.finite(surface.atmIVPct)),
+                        sub: "25Δ \(String(format: "%+.1fpt", OptionAnalyticsEngine.finite(surface.skew25DeltaPct)))",
+                        subColor: palette.isDark ? palette.accentGold : palette.accentGoldSoft
+                    )
+                }
+
+                HStack(spacing: 5) {
+                    miniSurfaceToggle(.oiWalls, label: "OI")
+                    miniSurfaceToggle(.netGEX, label: "GEX")
+                    miniSurfaceToggle(.ivSmile, label: "IV")
+                }
+
+                OptionChainSurfaceCanvas(
+                    surface: surface,
+                    spotPrice: spot,
+                    mode: inspectorChainSurfaceMode,
+                    palette: palette,
+                    allowScrub: false,
+                    scrubIndex: .constant(nil)
+                )
+                .frame(height: 110)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(palette.hairline, lineWidth: 1)
+                )
+            }
+            .editorialCard(accent: .gold, padding: 11)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(L10n.t("近平值 Top 5 行权价", "TOP 5 ATM STRIKES", lang))
+                        .font(OptionTypography.eyebrow)
+                        .foregroundStyle(palette.inkMuted)
+                    Spacer()
+                    Text("C/P OI · GEX")
+                        .font(OptionTypography.monoMicro)
+                        .foregroundStyle(palette.inkMuted)
+                }
+
+                ForEach(top5ATM) { item in
+                    let isATM = abs(item.strike - nearestATMStrike) < 1e-4
+                    let ivDisplay: String = {
+                        if let c = item.callIV, let p = item.putIV {
+                            return String(format: "%.0f%%", (c + p) * 0.5)
+                        } else if let c = item.callIV {
+                            return String(format: "%.0f%%", c)
+                        } else if let p = item.putIV {
+                            return String(format: "%.0f%%", p)
+                        }
+                        return "—"
+                    }()
+
+                    HStack(spacing: 6) {
+                        HStack(spacing: 4) {
+                            Text(formatInspectorStrike(item.strike))
+                                .font(OptionTypography.monoTableBold)
+                                .monospacedDigit()
+                                .foregroundStyle(isATM ? palette.accentGold : palette.inkPrimary)
+                            if isATM {
+                                Circle()
+                                    .fill(palette.accentGold)
+                                    .frame(width: 5, height: 5)
+                            }
+                        }
+                        .frame(width: 64, alignment: .leading)
+
+                        HStack(spacing: 3) {
+                            Text(formatInspectorCompactInt(item.callOI))
+                                .foregroundStyle(palette.bullishTerracotta)
+                            Text("/")
+                                .foregroundStyle(palette.inkMuted)
+                            Text(formatInspectorCompactInt(item.putOI))
+                                .foregroundStyle(palette.bearishCobalt)
+                        }
+                        .font(OptionTypography.monoMicro)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+
+                        Spacer(minLength: 4)
+
+                        Text(formatInspectorSignedGEX(item.netGEXMillions))
+                            .font(OptionTypography.monoMicro)
+                            .monospacedDigit()
+                            .foregroundStyle(item.netGEXMillions >= 0 ? palette.positiveEmerald : palette.bullishTerracotta)
+                            .lineLimit(1)
+
+                        Text(ivDisplay)
+                            .font(OptionTypography.monoMicro)
+                            .monospacedDigit()
+                            .foregroundStyle(palette.inkSecondary)
+                            .frame(width: 34, alignment: .trailing)
+                    }
+                    .padding(.vertical, 5)
+                    .padding(.horizontal, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isATM ? palette.surfaceElevated : Color.clear)
+                    )
+                }
+            }
+            .editorialCard(accent: .cobalt, padding: 11)
+
+            inspectorActionBtn(
+                title: L10n.t("展开完整期权链与曲面", "Open Full Chain & Surface", lang),
+                icon: "tablecells",
+                isPrimary: true,
+                id: "inspector_chain_open_btn"
+            ) {
+                viewModel.openOptionChain(for: row.symbol)
+            }
+        }
+    }
+
+    private func miniSurfaceToggle(_ mode: OptionChainSurfaceMode, label: String) -> some View {
+        let isSelected = inspectorChainSurfaceMode == mode
+        return Button {
+            HapticsManager.shared.playFilterToggle()
+            inspectorChainSurfaceMode = mode
+        } label: {
+            Text(label)
+                .font(OptionTypography.monoMicro)
+                .foregroundStyle(isSelected ? palette.accentGoldInk : palette.inkSecondary)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isSelected ? palette.accentGold : palette.surfaceElevated)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: Tab 3 — Live Compact Payoff (Strategy Preset Switcher + Mini Payoff Canvas)
+
+    private var payoffTabContent: some View {
+        let spot = max(1.0, viewModel.spotPrice(for: row.symbol))
+        let refIV = EmbeddedOptionBaseline.referenceImpliedVol(for: row.symbol)
+        let previewLegs = Self.buildInspectorPresetLegs(preset: inspectorPreset, spot: spot, iv: refIV)
+        let result = OptionAnalyticsEngine.payoffCurveWithScenario(
+            legs: previewLegs,
+            spot: spot,
+            ivShiftPct: 0.0,
+            daysElapsed: 0.0,
+            steps: 64
+        )
+        let beText: String = {
+            if result.breakEvens.isEmpty { return "—" }
+            return result.breakEvens.map { OptionAnalyticsEngine.safeFormatCurrency($0, decimals: 1) }.joined(separator: " / ")
+        }()
+        let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+
+        return VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 7) {
+                Text(L10n.t("策略模板切换", "STRATEGY PRESET", lang))
+                    .font(OptionTypography.eyebrow)
+                    .foregroundStyle(palette.inkMuted)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(PayoffStrategyPreset.allCases) { preset in
+                            let isSelected = inspectorPreset == preset
+                            Button {
+                                HapticsManager.shared.playFilterToggle()
+                                inspectorPreset = preset
+                                inspectorPayoffScrub = nil
+                            } label: {
+                                Text(preset.title(for: lang))
+                                    .font(OptionTypography.micro)
+                                    .foregroundStyle(isSelected ? palette.accentGoldInk : palette.inkPrimary)
+                                    .padding(.horizontal, 10)
+                                    .frame(minHeight: 32)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .fill(isSelected ? palette.accentGold : palette.surfaceElevated)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .editorialCard(accent: .none, padding: 11)
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(inspectorPreset.title(for: lang))
+                        .font(OptionTypography.eyebrow)
+                        .foregroundStyle(palette.inkPrimary)
+                    Spacer()
+                    if let idx = inspectorPayoffScrub, result.points.indices.contains(idx) {
+                        let pt = result.points[idx]
+                        Text("\(OptionAnalyticsEngine.safeFormatCurrency(pt.underlyingPrice, decimals: 1)) · \(formatInspectorSignedDollar(pt.expirationPnL))")
+                            .font(OptionTypography.monoMicro)
+                            .monospacedDigit()
+                            .foregroundStyle(pt.expirationPnL >= 0 ? palette.positiveEmerald : palette.bullishTerracotta)
+                    } else {
+                        Text("Spot \(OptionAnalyticsEngine.safeFormatCurrency(spot, decimals: 1))")
+                            .font(OptionTypography.monoMicro)
+                            .monospacedDigit()
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                }
+
+                PayoffCurveCanvas(
+                    result: result,
+                    spotPrice: spot,
+                    palette: palette,
+                    scrubIndex: $inspectorPayoffScrub
+                )
+                .frame(height: 152)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(palette.hairlineStrong, lineWidth: 1)
+                )
+            }
+            .editorialCard(accent: .gold, padding: 11)
+
+            LazyVGrid(columns: cols, spacing: 8) {
+                inspectorMetricTile(
+                    label: L10n.PayoffLabText.maxProfit(lang),
+                    value: result.isMaxProfitUnlimited
+                        ? L10n.PayoffLabText.unlimited(lang)
+                        : formatInspectorSignedDollar(result.maxProfit),
+                    sub: L10n.t("到期峰值", "At expiry", lang),
+                    subColor: palette.positiveEmerald
+                )
+                inspectorMetricTile(
+                    label: L10n.PayoffLabText.maxLoss(lang),
+                    value: result.isMaxLossUnlimited
+                        ? L10n.PayoffLabText.unlimited(lang)
+                        : formatInspectorSignedDollar(result.maxLoss),
+                    sub: L10n.t("最大回撤", "Downside cap", lang),
+                    subColor: palette.bullishTerracotta
+                )
+                inspectorMetricTile(
+                    label: L10n.PayoffLabText.breakeven(lang),
+                    value: beText,
+                    sub: result.netDebitOrCredit >= 0
+                        ? "Debit \(OptionAnalyticsEngine.safeFormatCurrency(abs(result.netDebitOrCredit), decimals: 0))"
+                        : "Credit \(OptionAnalyticsEngine.safeFormatCurrency(abs(result.netDebitOrCredit), decimals: 0))",
+                    subColor: palette.isDark ? palette.accentGold : palette.accentGoldSoft
+                )
+                inspectorMetricTile(
+                    label: "Net Δ / Θ",
+                    value: String(format: "%+.1f Δ", result.netDelta),
+                    sub: "\(formatInspectorSignedDollar(result.netThetaDaily))/d",
+                    subColor: palette.inkSecondary
+                )
+            }
+
+            inspectorActionBtn(
+                title: L10n.t("在盈亏实验室深度模拟", "Open in Payoff Lab", lang),
+                icon: "function",
+                isPrimary: true,
+                id: "inspector_payoff_open_btn"
+            ) {
+                viewModel.applyPayoffPreset(inspectorPreset, for: row.symbol)
+                viewModel.openPayoffLab(for: row.symbol)
+            }
+        }
+    }
+
+    // MARK: Tab 4 — Inline Notes Editor & Desk Membership Toggles
+
+    private var notesTabContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack {
+                    Text("\(row.symbol) · \(L10n.t("研报笔记", "RESEARCH NOTE", lang))")
+                        .font(OptionTypography.eyebrow)
+                        .foregroundStyle(palette.inkMuted)
+                    Spacer()
+                    if inspectorNoteSaved {
+                        EditorialBadge(L10n.t("已保存", "Saved", lang), tone: .positive)
+                    }
+                }
+
+                TextEditor(text: $inspectorNoteDraft)
+                    .font(OptionTypography.body)
+                    .foregroundStyle(palette.inkPrimary)
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .frame(minHeight: 112)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(palette.surfaceElevated)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(palette.hairlineStrong, lineWidth: 1)
+                    )
+
+                HStack {
+                    Text(L10n.t("仅保存于本机。", "Local device only.", lang))
+                        .font(OptionTypography.micro)
+                        .foregroundStyle(palette.inkMuted)
+                    Spacer()
+                    Button {
+                        viewModel.saveSymbolNote(symbol: row.symbol, text: inspectorNoteDraft)
+                        withAnimation(reduceMotion ? .easeInOut(duration: 0.14) : OptionTheme.snappySpring) {
+                            inspectorNoteSaved = true
+                        }
+                    } label: {
+                        Text(L10n.CommonText.save(lang))
+                            .font(OptionTypography.eyebrow)
+                            .foregroundStyle(palette.accentGoldInk)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 34)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(palette.accentGold)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("inspector_save_note_btn")
+                }
+            }
+            .editorialCard(accent: .gold, padding: 12)
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(L10n.t("观察台归属切换", "DESK MEMBERSHIP", lang))
+                        .font(OptionTypography.eyebrow)
+                        .foregroundStyle(palette.inkMuted)
+                    Spacer()
+                    Button(L10n.t("管理", "Manage", lang)) {
+                        viewModel.openDesks()
+                    }
+                    .font(OptionTypography.micro)
+                    .foregroundStyle(palette.accentGold)
+                }
+
+                ForEach(viewModel.watchlists) { desk in
+                    let isMember = desk.symbols.contains { $0.caseInsensitiveCompare(row.symbol) == .orderedSame }
+                    Button {
+                        viewModel.toggleSymbol(row.symbol, inDesk: desk.id)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: isMember ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(isMember ? palette.accentGold : palette.inkMuted)
+                            Image(systemName: desk.iconName)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(palette.inkSecondary)
+                            Text(desk.name)
+                                .font(OptionTypography.bodyMedium)
+                                .foregroundStyle(palette.inkPrimary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text("\(desk.symbols.count)")
+                                .font(OptionTypography.monoMicro)
+                                .monospacedDigit()
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 40)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isMember ? palette.accentGold.opacity(palette.isDark ? 0.16 : 0.12) : palette.surfaceElevated)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(isMember ? palette.accentGold : palette.hairline, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .editorialCard(accent: .cobalt, padding: 12)
+        }
+    }
+
+    private func formatInspectorStrike(_ strike: Double) -> String {
+        let safe = OptionAnalyticsEngine.finite(strike)
+        let decimals = abs(safe.truncatingRemainder(dividingBy: 1.0)) < 1e-4 ? 0 : 1
+        return OptionAnalyticsEngine.safeFormatCurrency(safe, decimals: decimals)
+    }
+
+    private func formatInspectorSignedGEX(_ millions: Double) -> String {
+        let safe = OptionAnalyticsEngine.finite(millions)
+        let sign = safe > 0.0 ? "+" : ""
+        return "\(sign)\(OptionAnalyticsEngine.safeFormatPremium(millions: safe))"
+    }
+
+    private func formatInspectorSignedDollar(_ value: Double) -> String {
+        let safe = OptionAnalyticsEngine.finite(value)
+        let sign = safe > 0.0 ? "+" : ""
+        return "\(sign)\(OptionAnalyticsEngine.safeFormatCurrency(safe, decimals: 0))"
+    }
+
+    private func formatInspectorCompactInt(_ value: Int) -> String {
+        if value >= 1_000_000 {
+            return String(format: "%.1fM", Double(value) / 1_000_000.0)
+        } else if value >= 1_000 {
+            return String(format: "%.1fK", Double(value) / 1_000.0)
+        }
+        return "\(value)"
+    }
+
+    private static func buildInspectorPresetLegs(
+        preset: PayoffStrategyPreset,
+        spot: Double,
+        iv: Double
+    ) -> [OptionPayoffLeg] {
+        let safeSpot = max(1.0, OptionAnalyticsEngine.finite(spot, fallback: 100.0))
+        let safeIV = OptionAnalyticsEngine.clamped(iv, min: 0.10, max: 2.0, fallback: 0.38)
+        let step: Double = safeSpot >= 500 ? 10.0 : (safeSpot >= 100 ? 5.0 : 2.0)
+        let atm = (safeSpot / step).rounded() * step
+        let dte = 21.0
+        let tYears = dte / 365.0
+
+        func makeLeg(isCall: Bool, isLong: Bool, strike: Double) -> OptionPayoffLeg {
+            let k = max(1.0, strike)
+            let bs = OptionAnalyticsEngine.blackScholesPriceAndGreeks(
+                spot: safeSpot,
+                strike: k,
+                timeYears: tYears,
+                iv: safeIV,
+                isCall: isCall
+            )
+            let prem = max(0.05, (bs.price * 100.0).rounded() / 100.0)
+            return OptionPayoffLeg(
+                isCall: isCall,
+                isLong: isLong,
+                strike: k,
+                premium: prem,
+                contracts: 1,
+                impliedVol: safeIV,
+                dteDays: dte
+            )
+        }
+
+        switch preset {
+        case .longCall:
+            return [makeLeg(isCall: true, isLong: true, strike: atm)]
+        case .longPut:
+            return [makeLeg(isCall: false, isLong: true, strike: atm)]
+        case .bullCallSpread:
+            return [
+                makeLeg(isCall: true, isLong: true, strike: atm),
+                makeLeg(isCall: true, isLong: false, strike: atm + step * 2.0)
+            ]
+        case .bearPutSpread:
+            return [
+                makeLeg(isCall: false, isLong: true, strike: atm),
+                makeLeg(isCall: false, isLong: false, strike: max(step, atm - step * 2.0))
+            ]
+        case .longStraddle:
+            return [
+                makeLeg(isCall: true, isLong: true, strike: atm),
+                makeLeg(isCall: false, isLong: true, strike: atm)
+            ]
+        case .ironCondor:
+            return [
+                makeLeg(isCall: false, isLong: true, strike: max(step, atm - step * 3.0)),
+                makeLeg(isCall: false, isLong: false, strike: max(step, atm - step)),
+                makeLeg(isCall: true, isLong: false, strike: atm + step),
+                makeLeg(isCall: true, isLong: true, strike: atm + step * 3.0)
+            ]
+        }
     }
 
     private var deskSwitcherCard: some View {
@@ -2270,12 +3356,13 @@ public struct SymbolQuickInspectorPane: View {
                 .monospacedDigit()
                 .foregroundStyle(palette.inkPrimary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.76)
             Text(sub)
                 .font(OptionTypography.monoMicro)
                 .monospacedDigit()
                 .foregroundStyle(subColor)
                 .lineLimit(1)
+                .minimumScaleFactor(0.78)
         }
         .editorialCard(accent: .none, padding: 10)
     }
@@ -3046,3 +4133,585 @@ private struct DuelIntradayCanvas: View {
         }
     }
 }
+
+// MARK: - Option Chain Market-Maker Surface Canvas (v1.04 OI Walls / Net GEX / IV Smile)
+
+private enum OptionChainSurfaceMode: String, CaseIterable, Identifiable, Sendable {
+    case oiWalls
+    case netGEX
+    case ivSmile
+
+    var id: String { rawValue }
+}
+
+private struct OptionChainSurfaceCanvas: View {
+    let surface: OptionChainSurfaceResult
+    let spotPrice: Double
+    let mode: OptionChainSurfaceMode
+    let palette: OptionPalette
+    let allowScrub: Bool
+    @Binding var scrubIndex: Int?
+
+    var body: some View {
+        let localSurface = surface
+        let localSpot = spotPrice
+        let localMode = mode
+        let localPalette = palette
+        let localScrub = scrubIndex
+        let localAllowScrub = allowScrub
+
+        GeometryReader { proxy in
+            let size = proxy.size
+            let canvasView = Canvas { context, canvasSize in
+                let bg = localPalette.isDark ? localPalette.terminalSurface : localPalette.card
+                let fullRect = CGRect(origin: .zero, size: canvasSize)
+                context.fill(Path(fullRect), with: .color(bg))
+
+                let strikes = localSurface.strikes
+                guard strikes.isEmpty == false, canvasSize.width > 24, canvasSize.height > 36 else { return }
+
+                let padL: CGFloat = 10.0
+                let padR: CGFloat = 10.0
+                let padT: CGFloat = 20.0
+                let padB: CGFloat = 20.0
+                let plotW = max(12.0, canvasSize.width - padL - padR)
+                let plotH = max(12.0, canvasSize.height - padT - padB)
+                let slotW = plotW / CGFloat(strikes.count)
+
+                if let active = localScrub, strikes.indices.contains(active) {
+                    let hlX = padL + CGFloat(active) * slotW
+                    let hlRect = CGRect(x: hlX, y: padT, width: slotW, height: plotH)
+                    context.fill(
+                        Path(hlRect),
+                        with: .color(localPalette.accentGold.opacity(localPalette.isDark ? 0.14 : 0.10))
+                    )
+                }
+
+                switch localMode {
+                case .oiWalls:
+                    Self.drawOIWalls(
+                        context: &context,
+                        surface: localSurface,
+                        spot: localSpot,
+                        canvasSize: canvasSize,
+                        padL: padL,
+                        padT: padT,
+                        plotW: plotW,
+                        plotH: plotH,
+                        slotW: slotW,
+                        palette: localPalette
+                    )
+                case .netGEX:
+                    Self.drawNetGEX(
+                        context: &context,
+                        surface: localSurface,
+                        spot: localSpot,
+                        canvasSize: canvasSize,
+                        padL: padL,
+                        padT: padT,
+                        plotW: plotW,
+                        plotH: plotH,
+                        slotW: slotW,
+                        palette: localPalette
+                    )
+                case .ivSmile:
+                    Self.drawIVSmile(
+                        context: &context,
+                        surface: localSurface,
+                        spot: localSpot,
+                        canvasSize: canvasSize,
+                        padL: padL,
+                        padT: padT,
+                        plotW: plotW,
+                        plotH: plotH,
+                        slotW: slotW,
+                        palette: localPalette
+                    )
+                }
+
+                Self.drawStrikeAxis(
+                    context: &context,
+                    strikes: strikes,
+                    canvasSize: canvasSize,
+                    padL: padL,
+                    plotW: plotW,
+                    slotW: slotW,
+                    scrubIndex: localScrub,
+                    palette: localPalette
+                )
+            }
+
+            if localAllowScrub {
+                canvasView
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                let count = localSurface.strikes.count
+                                guard count > 0, size.width > 1.0 else { return }
+                                let frac = min(max(value.location.x / size.width, 0.0), 0.9999)
+                                let idx = min(max(Int(frac * CGFloat(count)), 0), count - 1)
+                                if scrubIndex != idx {
+                                    scrubIndex = idx
+                                    HapticsManager.shared.playChartScrubTick()
+                                }
+                            }
+                            .onEnded { _ in
+                                scrubIndex = nil
+                            }
+                    )
+            } else {
+                canvasView
+            }
+        }
+    }
+
+    nonisolated private static func drawOIWalls(
+        context: inout GraphicsContext,
+        surface: OptionChainSurfaceResult,
+        spot: Double,
+        canvasSize: CGSize,
+        padL: CGFloat,
+        padT: CGFloat,
+        plotW: CGFloat,
+        plotH: CGFloat,
+        slotW: CGFloat,
+        palette: OptionPalette
+    ) {
+        let strikes = surface.strikes
+        let baseY = padT + plotH
+        let rightX = padL + plotW
+
+        for frac in [0.33, 0.67] {
+            let gy = padT + CGFloat(frac) * plotH
+            var grid = Path()
+            grid.move(to: CGPoint(x: padL, y: gy))
+            grid.addLine(to: CGPoint(x: rightX, y: gy))
+            context.stroke(grid, with: .color(palette.chartGridline), style: StrokeStyle(lineWidth: 0.7))
+        }
+
+        var baseline = Path()
+        baseline.move(to: CGPoint(x: padL, y: baseY))
+        baseline.addLine(to: CGPoint(x: rightX, y: baseY))
+        context.stroke(baseline, with: .color(palette.hairlineStrong), style: StrokeStyle(lineWidth: 1.0))
+
+        let maxOI = max(1, strikes.map { max($0.callOI, $0.putOI) }.max() ?? 1)
+        let barGap: CGFloat = 2.0
+        let pairMaxW = max(6.0, min(slotW * 0.72, 26.0))
+        let barW = max(2.5, (pairMaxW - barGap) * 0.5)
+        let usableH = max(6.0, plotH - 4.0)
+
+        for (idx, metric) in strikes.enumerated() {
+            let cx = padL + (CGFloat(idx) + 0.5) * slotW
+            let callRatio = CGFloat(Double(max(0, metric.callOI)) / Double(maxOI))
+            let putRatio = CGFloat(Double(max(0, metric.putOI)) / Double(maxOI))
+            let callH: CGFloat = metric.callOI > 0 ? max(2.5, callRatio * usableH) : 0.0
+            let putH: CGFloat = metric.putOI > 0 ? max(2.5, putRatio * usableH) : 0.0
+
+            let isCallWall = abs(metric.strike - surface.callWallStrike) < 1e-4
+            let isPutWall = abs(metric.strike - surface.putWallStrike) < 1e-4
+
+            if callH > 0.0 {
+                let cX = cx - barGap * 0.5 - barW
+                let cRect = CGRect(x: cX, y: baseY - callH, width: barW, height: callH)
+                let cColor = palette.bullishTerracotta.opacity(isCallWall ? 0.96 : 0.80)
+                context.fill(Path(roundedRect: cRect, cornerRadius: 2.0), with: .color(cColor))
+                if isCallWall && callH >= 4.0 {
+                    let capRect = CGRect(x: cX, y: baseY - callH, width: barW, height: 2.2)
+                    context.fill(Path(roundedRect: capRect, cornerRadius: 1.0), with: .color(palette.accentGold))
+                }
+            }
+
+            if putH > 0.0 {
+                let pX = cx + barGap * 0.5
+                let pRect = CGRect(x: pX, y: baseY - putH, width: barW, height: putH)
+                let pColor = palette.bearishCobalt.opacity(isPutWall ? 0.96 : 0.80)
+                context.fill(Path(roundedRect: pRect, cornerRadius: 2.0), with: .color(pColor))
+                if isPutWall && putH >= 4.0 {
+                    let capRect = CGRect(x: pX, y: baseY - putH, width: barW, height: 2.2)
+                    context.fill(Path(roundedRect: capRect, cornerRadius: 1.0), with: .color(palette.accentGold))
+                }
+            }
+        }
+
+        let spotX = interpolatedX(for: spot, strikes: strikes, padL: padL, slotW: slotW)
+        var spotLine = Path()
+        spotLine.move(to: CGPoint(x: spotX, y: padT))
+        spotLine.addLine(to: CGPoint(x: spotX, y: baseY))
+        context.stroke(
+            spotLine,
+            with: .color(palette.inkSecondary.opacity(0.65)),
+            style: StrokeStyle(lineWidth: 1.0, dash: [3, 3])
+        )
+
+        let mpX = interpolatedX(for: surface.maxPainStrike, strikes: strikes, padL: padL, slotW: slotW)
+        var mpLine = Path()
+        mpLine.move(to: CGPoint(x: mpX, y: padT))
+        mpLine.addLine(to: CGPoint(x: mpX, y: baseY))
+        context.stroke(
+            mpLine,
+            with: .color(palette.accentGold),
+            style: StrokeStyle(lineWidth: 1.4, dash: [4, 2.5])
+        )
+
+        let mpText = "MP \(shortStrikeTag(surface.maxPainStrike))"
+        let clampedMPX = min(max(mpX, 34.0), max(34.0, canvasSize.width - 34.0))
+        drawTopMarkerBadge(
+            context: &context,
+            text: mpText,
+            centerX: clampedMPX,
+            y: 10.0,
+            color: palette.accentGold,
+            palette: palette
+        )
+
+        if abs(mpX - spotX) >= 48.0 {
+            let clampedSpotX = min(max(spotX, 24.0), max(24.0, canvasSize.width - 24.0))
+            context.draw(
+                Text("Spot")
+                    .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(palette.inkMuted),
+                at: CGPoint(x: clampedSpotX, y: 10.0),
+                anchor: .center
+            )
+        }
+    }
+
+    nonisolated private static func drawNetGEX(
+        context: inout GraphicsContext,
+        surface: OptionChainSurfaceResult,
+        spot: Double,
+        canvasSize: CGSize,
+        padL: CGFloat,
+        padT: CGFloat,
+        plotW: CGFloat,
+        plotH: CGFloat,
+        slotW: CGFloat,
+        palette: OptionPalette
+    ) {
+        let strikes = surface.strikes
+        let rightX = padL + plotW
+        let baseY = padT + plotH
+
+        let values = strikes.map { OptionAnalyticsEngine.finite($0.netGEXMillions) }
+        let maxPos = max(0.0, values.max() ?? 0.0)
+        let minNeg = min(0.0, values.min() ?? 0.0)
+        let totalRange = max(1e-6, maxPos - minNeg)
+        let posRatio = OptionAnalyticsEngine.clamped(maxPos / totalRange, min: 0.28, max: 0.72)
+        let zeroY = padT + CGFloat(posRatio) * plotH
+
+        let upSpace = max(6.0, zeroY - padT - 3.0)
+        let downSpace = max(6.0, baseY - zeroY - 3.0)
+        let upScale: CGFloat = maxPos > 1e-6 ? (upSpace / CGFloat(maxPos)) : CGFloat.greatestFiniteMagnitude
+        let downScale: CGFloat = abs(minNeg) > 1e-6 ? (downSpace / CGFloat(abs(minNeg))) : CGFloat.greatestFiniteMagnitude
+        let rawScale = min(upScale, downScale)
+        let pxPerUnit: CGFloat = (rawScale.isFinite && rawScale < 1e9) ? rawScale : 0.0
+
+        var zeroLine = Path()
+        zeroLine.move(to: CGPoint(x: padL, y: zeroY))
+        zeroLine.addLine(to: CGPoint(x: rightX, y: zeroY))
+        context.stroke(zeroLine, with: .color(palette.hairlineStrong), style: StrokeStyle(lineWidth: 1.1))
+
+        let barW = max(5.0, min(slotW * 0.54, 22.0))
+        for (idx, metric) in strikes.enumerated() {
+            let val = OptionAnalyticsEngine.finite(metric.netGEXMillions)
+            let cx = padL + (CGFloat(idx) + 0.5) * slotW
+            let barX = cx - barW * 0.5
+            let rawH = CGFloat(abs(val)) * pxPerUnit
+            let maxAllowedH = val >= 0.0 ? upSpace : downSpace
+            let clampedH = min(maxAllowedH, max(2.5, rawH))
+            let barH: CGFloat = abs(val) > 1e-9 ? clampedH : 1.5
+
+            if val >= 0.0 {
+                let rect = CGRect(x: barX, y: zeroY - barH, width: barW, height: barH)
+                let path = Path(roundedRect: rect, cornerRadius: 2.5)
+                context.fill(path, with: .color(palette.positiveEmerald.opacity(0.88)))
+                context.stroke(path, with: .color(palette.accentGold.opacity(0.45)), style: StrokeStyle(lineWidth: 0.7))
+            } else {
+                let rect = CGRect(x: barX, y: zeroY, width: barW, height: barH)
+                let path = Path(roundedRect: rect, cornerRadius: 2.5)
+                context.fill(path, with: .color(palette.bullishTerracotta.opacity(0.88)))
+            }
+        }
+
+        let flipX = interpolatedX(for: surface.gammaFlipStrike, strikes: strikes, padL: padL, slotW: slotW)
+        var flipLine = Path()
+        flipLine.move(to: CGPoint(x: flipX, y: padT))
+        flipLine.addLine(to: CGPoint(x: flipX, y: baseY))
+        context.stroke(
+            flipLine,
+            with: .color(palette.accentGold),
+            style: StrokeStyle(lineWidth: 1.4, dash: [4, 2.5])
+        )
+
+        let flipDot = CGRect(x: flipX - 3.5, y: zeroY - 3.5, width: 7.0, height: 7.0)
+        context.fill(Path(ellipseIn: flipDot), with: .color(palette.accentGold))
+
+        let clampedFlipX = min(max(flipX, 38.0), max(38.0, canvasSize.width - 38.0))
+        drawTopMarkerBadge(
+            context: &context,
+            text: "Flip \(shortStrikeTag(surface.gammaFlipStrike))",
+            centerX: clampedFlipX,
+            y: 10.0,
+            color: palette.accentGold,
+            palette: palette
+        )
+
+        let spotX = interpolatedX(for: spot, strikes: strikes, padL: padL, slotW: slotW)
+        if abs(spotX - flipX) >= 48.0 {
+            var spotLine = Path()
+            spotLine.move(to: CGPoint(x: spotX, y: padT))
+            spotLine.addLine(to: CGPoint(x: spotX, y: baseY))
+            context.stroke(
+                spotLine,
+                with: .color(palette.inkMuted.opacity(0.45)),
+                style: StrokeStyle(lineWidth: 0.9, dash: [2.5, 3.0])
+            )
+        }
+
+        context.draw(
+            Text("+GEX")
+                .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(palette.positiveEmerald),
+            at: CGPoint(x: padL + 2.0, y: padT + 6.0),
+            anchor: .leading
+        )
+        context.draw(
+            Text("-GEX")
+                .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(palette.bullishTerracotta),
+            at: CGPoint(x: padL + 2.0, y: baseY - 6.0),
+            anchor: .leading
+        )
+    }
+
+    nonisolated private static func drawIVSmile(
+        context: inout GraphicsContext,
+        surface: OptionChainSurfaceResult,
+        spot: Double,
+        canvasSize: CGSize,
+        padL: CGFloat,
+        padT: CGFloat,
+        plotW: CGFloat,
+        plotH: CGFloat,
+        slotW: CGFloat,
+        palette: OptionPalette
+    ) {
+        let strikes = surface.strikes
+        let rightX = padL + plotW
+        let baseY = padT + plotH
+
+        var allIVs: [Double] = []
+        for m in strikes {
+            if let c = m.callIV, c.isFinite, c > 0.0 { allIVs.append(c) }
+            if let p = m.putIV, p.isFinite, p > 0.0 { allIVs.append(p) }
+        }
+        guard let rawLo = allIVs.min(), let rawHi = allIVs.max() else { return }
+
+        let padIV = max(2.0, (rawHi - rawLo) * 0.16)
+        let loIV = max(0.0, rawLo - padIV)
+        let hiIV = rawHi + padIV
+        let spanIV = max(2.0, hiIV - loIV)
+
+        func mapY(_ iv: Double) -> CGFloat {
+            let norm = CGFloat((iv - loIV) / spanIV)
+            return padT + (1.0 - norm) * plotH
+        }
+
+        for frac in [0.0, 0.5, 1.0] {
+            let gy = padT + CGFloat(frac) * plotH
+            var grid = Path()
+            grid.move(to: CGPoint(x: padL, y: gy))
+            grid.addLine(to: CGPoint(x: rightX, y: gy))
+            context.stroke(grid, with: .color(palette.chartGridline), style: StrokeStyle(lineWidth: 0.7))
+        }
+
+        let spotX = interpolatedX(for: spot, strikes: strikes, padL: padL, slotW: slotW)
+        var spotLine = Path()
+        spotLine.move(to: CGPoint(x: spotX, y: padT))
+        spotLine.addLine(to: CGPoint(x: spotX, y: baseY))
+        context.stroke(
+            spotLine,
+            with: .color(palette.inkMuted.opacity(0.6)),
+            style: StrokeStyle(lineWidth: 1.0, dash: [3, 3])
+        )
+
+        let clampedSpotX = min(max(spotX, 26.0), max(26.0, canvasSize.width - 26.0))
+        context.draw(
+            Text("Spot")
+                .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(palette.inkMuted),
+            at: CGPoint(x: clampedSpotX, y: 10.0),
+            anchor: .center
+        )
+
+        var callPts: [CGPoint] = []
+        var putPts: [CGPoint] = []
+        for (idx, metric) in strikes.enumerated() {
+            let cx = padL + (CGFloat(idx) + 0.5) * slotW
+            if let cIV = metric.callIV, cIV.isFinite, cIV > 0.0 {
+                callPts.append(CGPoint(x: cx, y: mapY(cIV)))
+            }
+            if let pIV = metric.putIV, pIV.isFinite, pIV > 0.0 {
+                putPts.append(CGPoint(x: cx, y: mapY(pIV)))
+            }
+        }
+
+        if putPts.count >= 2 {
+            let putCurve = smoothCurvePath(through: putPts)
+            context.stroke(
+                putCurve,
+                with: .color(palette.bearishCobalt),
+                style: StrokeStyle(lineWidth: 2.1, lineCap: .round, lineJoin: .round)
+            )
+        }
+        if callPts.count >= 2 {
+            let callCurve = smoothCurvePath(through: callPts)
+            context.stroke(
+                callCurve,
+                with: .color(palette.bullishTerracotta),
+                style: StrokeStyle(lineWidth: 2.1, lineCap: .round, lineJoin: .round)
+            )
+        }
+
+        for pt in putPts {
+            let dot = CGRect(x: pt.x - 2.8, y: pt.y - 2.8, width: 5.6, height: 5.6)
+            context.fill(Path(ellipseIn: dot), with: .color(palette.bearishCobalt))
+        }
+        for pt in callPts {
+            let dot = CGRect(x: pt.x - 2.8, y: pt.y - 2.8, width: 5.6, height: 5.6)
+            context.fill(Path(ellipseIn: dot), with: .color(palette.bullishTerracotta))
+        }
+
+        context.draw(
+            Text("\(Int(rawHi.rounded()))%")
+                .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(palette.inkMuted),
+            at: CGPoint(x: padL + 2.0, y: padT + 6.0),
+            anchor: .leading
+        )
+        context.draw(
+            Text("\(Int(rawLo.rounded()))%")
+                .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(palette.inkMuted),
+            at: CGPoint(x: padL + 2.0, y: baseY - 6.0),
+            anchor: .leading
+        )
+    }
+
+    nonisolated private static func drawStrikeAxis(
+        context: inout GraphicsContext,
+        strikes: [StrikeWallMetric],
+        canvasSize: CGSize,
+        padL: CGFloat,
+        plotW: CGFloat,
+        slotW: CGFloat,
+        scrubIndex: Int?,
+        palette: OptionPalette
+    ) {
+        let count = strikes.count
+        guard count > 0 else { return }
+        let labelStep = max(1, Int((CGFloat(count) * 44.0 / max(1.0, plotW)).rounded(.up)))
+        let labelY = canvasSize.height - 9.0
+
+        for idx in 0..<count {
+            let isEdge = (idx == 0 || idx == count - 1)
+            let isScrubbed = (scrubIndex == idx)
+            if isEdge || isScrubbed || (idx % labelStep == 0) {
+                let cx = padL + (CGFloat(idx) + 0.5) * slotW
+                let clampedX = min(max(cx, 20.0), max(20.0, canvasSize.width - 20.0))
+                let textColor = isScrubbed ? palette.accentGold : palette.inkMuted
+                context.draw(
+                    Text(shortStrikeTag(strikes[idx].strike))
+                        .font(.system(size: 9.0, weight: isScrubbed ? .bold : .medium, design: .monospaced))
+                        .foregroundStyle(textColor),
+                    at: CGPoint(x: clampedX, y: labelY),
+                    anchor: .center
+                )
+            }
+        }
+    }
+
+    nonisolated private static func drawTopMarkerBadge(
+        context: inout GraphicsContext,
+        text: String,
+        centerX: CGFloat,
+        y: CGFloat,
+        color: Color,
+        palette: OptionPalette
+    ) {
+        let approxW = max(46.0, CGFloat(text.count) * 5.6 + 10.0)
+        let badgeH: CGFloat = 14.0
+        let rect = CGRect(x: centerX - approxW * 0.5, y: y - badgeH * 0.5, width: approxW, height: badgeH)
+        let path = Path(roundedRect: rect, cornerRadius: 3.5)
+        context.fill(path, with: .color(color.opacity(palette.isDark ? 0.22 : 0.16)))
+        context.stroke(path, with: .color(color.opacity(0.78)), style: StrokeStyle(lineWidth: 0.8))
+        context.draw(
+            Text(text)
+                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(palette.isDark ? color : palette.accentGoldSoft),
+            at: CGPoint(x: centerX, y: y),
+            anchor: .center
+        )
+    }
+
+    nonisolated private static func interpolatedX(
+        for targetStrike: Double,
+        strikes: [StrikeWallMetric],
+        padL: CGFloat,
+        slotW: CGFloat
+    ) -> CGFloat {
+        let count = strikes.count
+        guard count > 0 else { return padL }
+        if count == 1 {
+            return padL + slotW * 0.5
+        }
+        let firstK = strikes[0].strike
+        let lastK = strikes[count - 1].strike
+        let safeTarget = OptionAnalyticsEngine.finite(targetStrike, fallback: firstK)
+        if safeTarget <= firstK {
+            return padL + slotW * 0.5
+        }
+        if safeTarget >= lastK {
+            return padL + (CGFloat(count - 1) + 0.5) * slotW
+        }
+        for idx in 0..<(count - 1) {
+            let k0 = strikes[idx].strike
+            let k1 = strikes[idx + 1].strike
+            if safeTarget >= k0 && safeTarget <= k1 {
+                let denom = max(1e-6, k1 - k0)
+                let frac = (safeTarget - k0) / denom
+                return padL + (CGFloat(idx) + 0.5 + CGFloat(frac)) * slotW
+            }
+        }
+        return padL + slotW * 0.5
+    }
+
+    nonisolated private static func smoothCurvePath(through points: [CGPoint]) -> Path {
+        var path = Path()
+        guard points.isEmpty == false else { return path }
+        path.move(to: points[0])
+        if points.count == 2 {
+            path.addLine(to: points[1])
+            return path
+        }
+        for idx in 1..<(points.count - 1) {
+            let cur = points[idx]
+            let nxt = points[idx + 1]
+            let midX = (cur.x + nxt.x) * 0.5
+            let midY = (cur.y + nxt.y) * 0.5
+            path.addQuadCurve(to: CGPoint(x: midX, y: midY), control: cur)
+        }
+        if let last = points.last {
+            path.addLine(to: last)
+        }
+        return path
+    }
+
+    nonisolated private static func shortStrikeTag(_ strike: Double) -> String {
+        let safe = OptionAnalyticsEngine.finite(strike)
+        let isWhole = abs(safe.truncatingRemainder(dividingBy: 1.0)) < 1e-4
+        return isWhole ? String(format: "$%.0f", safe) : String(format: "$%.1f", safe)
+    }
+}
+

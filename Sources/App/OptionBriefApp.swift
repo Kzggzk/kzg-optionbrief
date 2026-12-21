@@ -36,6 +36,89 @@ public struct OptionBriefApp: App {
                     presentLaunchSheet(targetSheet)
                 }
         }
+        .commands {
+            lensCommandMenu(language: viewModel.language)
+            workstationCommandMenu(language: viewModel.language)
+        }
+    }
+
+    // MARK: - iPadOS Hardware Keyboard Commands (Magic Keyboard / External Keyboards)
+
+    private func lensCommandMenu(language: AppLanguage) -> some Commands {
+        CommandMenu(L10n.t("镜头视图", "Lenses", language)) {
+            Button(L10n.TabsText.overview(language)) {
+                viewModel.selectLens(.overview)
+            }
+            .keyboardShortcut("1", modifiers: .command)
+
+            Button(L10n.TabsText.report(language)) {
+                viewModel.selectLens(.report)
+            }
+            .keyboardShortcut("2", modifiers: .command)
+
+            Button(L10n.TabsText.flow(language)) {
+                viewModel.selectLens(.flow)
+            }
+            .keyboardShortcut("3", modifiers: .command)
+
+            Button(L10n.TabsText.crossDay(language)) {
+                viewModel.selectLens(.crossDay)
+            }
+            .keyboardShortcut("4", modifiers: .command)
+
+            Button(L10n.TabsText.intraday(language)) {
+                viewModel.selectLens(.intraday)
+            }
+            .keyboardShortcut("5", modifiers: .command)
+
+            Button(L10n.TabsText.rotation(language)) {
+                viewModel.selectLens(.rotation)
+            }
+            .keyboardShortcut("6", modifiers: .command)
+        }
+    }
+
+    private func workstationCommandMenu(language: AppLanguage) -> some Commands {
+        CommandMenu(L10n.t("交易日与工作台", "Session & Desk", language)) {
+            Button(L10n.CommonText.search(language)) {
+                viewModel.openSearch()
+            }
+            .keyboardShortcut("k", modifiers: .command)
+
+            Button(L10n.OverviewText.exportPNG(language)) {
+                viewModel.openExportStudio()
+            }
+            .keyboardShortcut("e", modifiers: .command)
+
+            Divider()
+
+            Button(L10n.t("上一交易日", "Previous Session", language)) {
+                viewModel.stepSession(by: -1)
+            }
+            .keyboardShortcut("[", modifiers: .command)
+
+            Button(L10n.t("下一交易日", "Next Session", language)) {
+                viewModel.stepSession(by: 1)
+            }
+            .keyboardShortcut("]", modifiers: .command)
+
+            Button(L10n.TradingCalendarText.jumpLatest(language)) {
+                viewModel.jumpToLatestSession()
+            }
+            .keyboardShortcut("0", modifiers: .command)
+
+            Divider()
+
+            Button(L10n.t("切换语言 (中/EN)", "Toggle Language (ZH/EN)", language)) {
+                viewModel.toggleLanguage()
+            }
+            .keyboardShortcut("l", modifiers: .command)
+
+            Button(L10n.t("切换浅色 / 暗色主题", "Cycle Light / Dark Theme", language)) {
+                viewModel.cycleThemeMode()
+            }
+            .keyboardShortcut("t", modifiers: .command)
+        }
     }
 
     // MARK: - Deterministic UI Test Launch Arguments
