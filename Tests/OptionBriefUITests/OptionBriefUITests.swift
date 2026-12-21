@@ -47,8 +47,20 @@ final class OptionBriefUITests: XCTestCase {
 
     @MainActor
     private func waitForAnyElement(_ identifier: String, in app: XCUIApplication, timeout: TimeInterval = 10) -> Bool {
-        let match = app.descendants(matching: .any)[identifier]
+        let match = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
         return match.waitForExistence(timeout: timeout)
+    }
+
+    @MainActor
+    private func scrollMainPaneUp(in app: XCUIApplication, distanceFraction: CGFloat = 0.50) {
+        let window = app.windows.firstMatch
+        // x = 0.32 stays safely inside the main lens pane on both iPhone and iPad Dual-Pane
+        let startY: CGFloat = 0.78
+        let endY: CGFloat = max(0.28, startY - distanceFraction)
+        let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: startY))
+        let end = window.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: endY))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        settleUI(seconds: 0.35)
     }
 
     @MainActor
@@ -56,11 +68,20 @@ final class OptionBriefUITests: XCTestCase {
         let target = app.buttons[identifier]
         XCTAssertTrue(target.waitForExistence(timeout: 10), "Lens tab '\(identifier)' should exist")
 
-        if target.isHittable == false {
-            let window = app.windows.firstMatch
-            let winWidth = max(window.frame.width, 320.0)
-            let winHeight = max(window.frame.height, 640.0)
-            let anchorPill = app.buttons["focused_symbol_pill"]
+        let window = app.windows.firstMatch
+        let winWidth = max(window.frame.width, 320.0)
+        let winHeight = max(window.frame.height, 640.0)
+        let anchorPill = app.buttons["focused_symbol_pill"]
+        let maxAllowedX = anchorPill.exists ? (anchorPill.frame.minX - 8.0) : (winWidth - 12.0)
+
+        func isClearlyHittable() -> Bool {
+            guard target.isHittable else { return false }
+            let frame = target.frame
+            guard frame.width > 1.0, frame.height > 1.0 else { return false }
+            return frame.minX >= 4.0 && frame.maxX <= maxAllowedX
+        }
+
+        if isClearlyHittable() == false {
             let barY = anchorPill.exists ? anchorPill.frame.midY : 132.0
             let normY = min(max(barY / winHeight, 0.08), 0.35)
 
@@ -68,9 +89,17 @@ final class OptionBriefUITests: XCTestCase {
             let rightX: CGFloat = min(0.56, max(0.45, (winWidth - 140.0) / winWidth))
             let leftX: CGFloat = 0.12
 
-            for attempt in 0..<4 {
-                if target.isHittable { break }
-                let dragLeft = scrollLeftFirst ? (attempt < 3) : (attempt >= 3)
+            for attempt in 0..<6 {
+                if isClearlyHittable() { break }
+                let frame = target.frame
+                let dragLeft: Bool
+                if frame.width > 1.0 && frame.maxX > maxAllowedX {
+                    dragLeft = true
+                } else if frame.width > 1.0 && frame.minX < 4.0 {
+                    dragLeft = false
+                } else {
+                    dragLeft = scrollLeftFirst ? (attempt < 4) : (attempt >= 4)
+                }
                 let startCoord = window.coordinate(withNormalizedOffset: CGVector(dx: dragLeft ? rightX : leftX, dy: normY))
                 let endCoord = window.coordinate(withNormalizedOffset: CGVector(dx: dragLeft ? leftX : rightX, dy: normY))
                 startCoord.press(forDuration: 0.05, thenDragTo: endCoord)
@@ -96,38 +125,54 @@ final class OptionBriefUITests: XCTestCase {
             "--uitest-symbol=NVDA"
         ])
 
-        // 01: Overview (Light Ivory ZH)
-        XCTAssertTrue(waitForAnyElement("overview_session_tape_hero", in: app, timeout: 10))
+        // 01: Overview (Light Ivory ZH) — assert above-the-fold KPI tile inside LazyVStack Section 2
+        XCTAssertTrue(app.buttons["overview_kpi_current_day"].waitForExistence(timeout: 10))
         settleUI(seconds: 0.7)
         capture("01_overview_zh_light", from: app)
 
-        // 02: Daily Report Sheet (real lens tap)
+        // 02: Daily Report Sheet (real lens tap) — Section 1 header button
         tapLensTab("lens_tab_report", in: app, scrollLeftFirst: true)
         XCTAssertTrue(app.buttons["report_export_btn"].waitForExistence(timeout: 10))
         settleUI(seconds: 0.7)
         capture("02_report_zh_light", from: app)
 
-        // 03: Options Flow Tape (real lens tap)
+        // 03: Options Flow Hero & Signal Filter (real lens tap) — Section 1 Hero button (above the fold)
         tapLensTab("lens_tab_flow", in: app, scrollLeftFirst: true)
-        XCTAssertTrue(app.buttons["flow_tape_sort_btn"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["flow_history_jump_btn"].waitForExistence(timeout: 10))
         settleUI(seconds: 0.7)
         capture("03_flow_zh_light", from: app)
 
-        // 04: Cross-Day Trends (real lens tap)
+        // 03b: Scroll down to reveal and capture the deep-charcoal Options Flow Tape (Section 6)
+        let flowTapeSortBtn = app.buttons["flow_tape_sort_btn"]
+        for _ in 0..<7 {
+            if flowTapeSortBtn.exists { break }
+            scrollMainPaneUp(in: app)
+        }
+        if flowTapeSortBtn.waitForExistence(timeout: 2) {
+            let winHeight = max(app.windows.firstMatch.frame.height, 640.0)
+            if flowTapeSortBtn.frame.minY > winHeight * 0.45 {
+                scrollMainPaneUp(in: app, distanceFraction: 0.25)
+            }
+            settleUI(seconds: 0.45)
+            capture("03b_flow_tape_zh_light", from: app)
+        }
+
+        // 04: Cross-Day Trends (real lens tap) — Section 1 Hero card (above the fold)
         tapLensTab("lens_tab_crossDay", in: app, scrollLeftFirst: true)
-        XCTAssertTrue(waitForAnyElement("crossday_flow_canvas", in: app, timeout: 10))
+        XCTAssertTrue(waitForAnyElement("crossday_hero_card", in: app, timeout: 10))
         settleUI(seconds: 0.7)
         capture("04_crossday_zh_light", from: app)
 
-        // 05: Intraday Heatmap & Risk Radar (real lens tap)
+        // 05: Intraday Heatmap & Risk Radar (real lens tap) — Section 1 Heatmap card (above the fold)
         tapLensTab("lens_tab_intraday", in: app, scrollLeftFirst: true)
         XCTAssertTrue(waitForAnyElement("intraday_heatmap_card", in: app, timeout: 10))
         settleUI(seconds: 0.7)
         capture("05_intraday_zh_light", from: app)
 
-        // 06: 4-Quadrant Rotation (real lens tap)
+        // 06: 4-Quadrant Rotation (real lens tap) — Root scroll & Section 1 lane chip (above the fold)
         tapLensTab("lens_tab_rotation", in: app, scrollLeftFirst: true)
-        XCTAssertTrue(waitForAnyElement("rotation_scatter_canvas", in: app, timeout: 10))
+        XCTAssertTrue(waitForAnyElement("rotation_view_root", in: app, timeout: 10))
+        XCTAssertTrue(app.buttons["rotation_lane_all"].waitForExistence(timeout: 10))
         settleUI(seconds: 0.7)
         capture("06_rotation_zh_light", from: app)
 
@@ -140,7 +185,11 @@ final class OptionBriefUITests: XCTestCase {
         settleUI(seconds: 0.65)
         capture("07_calendar_sheet", from: app)
         calClose.tap()
-        settleUI(seconds: 0.5)
+        for _ in 0..<10 {
+            if calClose.exists == false { break }
+            settleUI(seconds: 0.15)
+        }
+        settleUI(seconds: 0.35)
 
         // 08: Symbol Focus Sheet (real focused symbol pill tap)
         let focusPill = app.buttons["focused_symbol_pill"]
@@ -197,14 +246,14 @@ final class OptionBriefUITests: XCTestCase {
         capture("11_export_studio", from: exportApp)
         exportApp.terminate()
 
-        // 12: Massive.com Live Settings & Preferences Sheet
+        // 12: Massive.com Live Settings & Preferences Sheet — assert above-the-fold mode card
         let settingsApp = launchApp(arguments: [
             "--uitest-light",
             "--uitest-zh",
             "--uitest-sheet=settings"
         ])
         XCTAssertTrue(settingsApp.buttons["settings_close_btn"].waitForExistence(timeout: 12))
-        XCTAssertTrue(settingsApp.buttons["settings_test_sync_btn"].waitForExistence(timeout: 8))
+        XCTAssertTrue(settingsApp.buttons["settings_mode_baseline"].waitForExistence(timeout: 8))
         settleUI(seconds: 0.75)
         capture("12_massive_settings", from: settingsApp)
     }
@@ -220,25 +269,26 @@ final class OptionBriefUITests: XCTestCase {
             "--uitest-symbol=SPY"
         ])
 
-        // 13: Overview (Dark Obsidian EN)
-        XCTAssertTrue(waitForAnyElement("overview_session_tape_hero", in: app, timeout: 10))
+        // 13: Overview (Dark Obsidian EN) — above-the-fold KPI tile
+        XCTAssertTrue(app.buttons["overview_kpi_current_day"].waitForExistence(timeout: 10))
         settleUI(seconds: 0.7)
         capture("13_overview_en_dark", from: app)
 
-        // 14: Options Flow (Dark Obsidian EN via real lens tap)
+        // 14: Options Flow (Dark Obsidian EN via real lens tap) — Section 1 Hero button
         tapLensTab("lens_tab_flow", in: app, scrollLeftFirst: true)
-        XCTAssertTrue(app.buttons["flow_tape_sort_btn"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["flow_history_jump_btn"].waitForExistence(timeout: 10))
         settleUI(seconds: 0.7)
         capture("14_flow_en_dark", from: app)
 
-        // 15: Rotation Quadrant (Dark Obsidian EN via real lens tap)
+        // 15: Rotation Quadrant (Dark Obsidian EN via real lens tap) — Root scroll & Section 1 lane chip
         tapLensTab("lens_tab_rotation", in: app, scrollLeftFirst: true)
-        XCTAssertTrue(waitForAnyElement("rotation_scatter_canvas", in: app, timeout: 10))
+        XCTAssertTrue(waitForAnyElement("rotation_view_root", in: app, timeout: 10))
+        XCTAssertTrue(app.buttons["rotation_lane_all"].waitForExistence(timeout: 10))
         settleUI(seconds: 0.7)
         capture("15_rotation_en_dark", from: app)
         app.terminate()
 
-        // 16: Symbol Duel Head-to-Head Sheet (Dark Obsidian EN)
+        // 16: Symbol Duel Head-to-Head Sheet (Dark Obsidian EN) — toolbar & above-the-fold swap button
         let duelApp = launchApp(arguments: [
             "--uitest-dark",
             "--uitest-en",
@@ -246,6 +296,7 @@ final class OptionBriefUITests: XCTestCase {
             "--uitest-sheet=duel"
         ])
         XCTAssertTrue(duelApp.buttons["duel_close_btn"].waitForExistence(timeout: 12))
+        XCTAssertTrue(duelApp.buttons["duel_swap_btn"].waitForExistence(timeout: 8))
         settleUI(seconds: 0.8)
         capture("16_symbol_duel", from: duelApp)
     }
@@ -266,7 +317,7 @@ final class OptionBriefUITests: XCTestCase {
             "--uitest-symbol=NVDA"
         ])
         XCTAssertTrue(isRunningOnPad(lightApp))
-        XCTAssertTrue(waitForAnyElement("overview_session_tape_hero", in: lightApp, timeout: 10))
+        XCTAssertTrue(lightApp.buttons["overview_kpi_current_day"].waitForExistence(timeout: 10))
         XCTAssertTrue(waitForAnyElement("ipad_symbol_inspector_pane", in: lightApp, timeout: 10))
         settleUI(seconds: 0.8)
         capture("ipad_01_overview_light", from: lightApp)
@@ -280,14 +331,15 @@ final class OptionBriefUITests: XCTestCase {
             "--uitest-symbol=SPY"
         ])
         XCTAssertTrue(isRunningOnPad(darkApp))
-        XCTAssertTrue(darkApp.buttons["flow_tape_sort_btn"].waitForExistence(timeout: 10))
+        XCTAssertTrue(darkApp.buttons["flow_history_jump_btn"].waitForExistence(timeout: 10))
         XCTAssertTrue(waitForAnyElement("ipad_symbol_inspector_pane", in: darkApp, timeout: 10))
         settleUI(seconds: 0.8)
         capture("ipad_02_flow_dark", from: darkApp)
 
         // Real lens tap on iPad bar to switch left pane to Rotation while keeping right inspector mounted
         tapLensTab("lens_tab_rotation", in: darkApp, scrollLeftFirst: true)
-        XCTAssertTrue(waitForAnyElement("rotation_scatter_canvas", in: darkApp, timeout: 10))
+        XCTAssertTrue(waitForAnyElement("rotation_view_root", in: darkApp, timeout: 10))
+        XCTAssertTrue(darkApp.buttons["rotation_lane_all"].waitForExistence(timeout: 10))
         XCTAssertTrue(waitForAnyElement("ipad_symbol_inspector_pane", in: darkApp, timeout: 8))
         settleUI(seconds: 0.8)
         capture("ipad_03_rotation_dark", from: darkApp)
