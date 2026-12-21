@@ -1848,14 +1848,23 @@ public enum OptionReportRenderer: Sendable {
 
         let rowH: CGFloat = 26.0
         let heatRowH: CGFloat = 24.0
-        let totalHeight: CGFloat = 32.0
-            + 72.0 + 20.0                                              // Masthead
-            + 26.0 + 28.0 + CGFloat(max(1, indexRows.count)) * 28.0 + 24.0  // Index Options
-            + 26.0 + 162.0 + 24.0                                      // Intraday Distribution
-            + 26.0 + 24.0 + CGFloat(max(1, heatmapRows.count)) * heatRowH + 26.0 // Top 15 Heatmap
-            + 26.0 + 28.0 + CGFloat(max(1, etfRows.count)) * rowH + 26.0    // ETF Top 10
-            + 26.0 + 28.0 + CGFloat(max(1, stockRows.count)) * rowH + 24.0  // Stock Top 25
-            + 68.0                                                     // Footer + bottom pad
+        let topPadding: CGFloat = 32.0
+        let mastheadHeight: CGFloat = 72.0 + 20.0                                      // Masthead
+        let indexRowsHeight: CGFloat = CGFloat(max(1, indexRows.count)) * 28.0
+        let indexHeight: CGFloat = 78.0 + indexRowsHeight                              // Index Options (26 + 28 + 24 + rows)
+        let intradayHeight: CGFloat = 26.0 + 162.0 + 24.0                              // Intraday Distribution
+        let heatmapRowsHeight: CGFloat = CGFloat(max(1, heatmapRows.count)) * heatRowH
+        let heatmapHeight: CGFloat = 76.0 + heatmapRowsHeight                          // Top 15 Heatmap (26 + 24 + 26 + rows)
+        let etfRowsHeight: CGFloat = CGFloat(max(1, etfRows.count)) * rowH
+        let etfHeight: CGFloat = 80.0 + etfRowsHeight                                  // ETF Top 10 (26 + 28 + 26 + rows)
+        let stockRowsHeight: CGFloat = CGFloat(max(1, stockRows.count)) * rowH
+        let stockHeight: CGFloat = 78.0 + stockRowsHeight                              // Stock Top 25 (26 + 28 + 24 + rows)
+        let footerHeight: CGFloat = 68.0                                               // Footer + bottom pad
+
+        let upperHeight: CGFloat = topPadding + mastheadHeight + indexHeight
+        let middleHeight: CGFloat = intradayHeight + heatmapHeight + etfHeight
+        let lowerHeight: CGFloat = stockHeight + footerHeight
+        let totalHeight: CGFloat = upperHeight + middleHeight + lowerHeight
 
         let format = UIGraphicsImageRendererFormat()
         format.scale = safeScale
@@ -2578,18 +2587,23 @@ public enum OptionReportRenderer: Sendable {
             rows.flatMap(\.intraday13Slots).filter { $0.isFinite }.max() ?? 1.0
         )
 
+        let textOffsetY: CGFloat = (rowHeight - fontSize - 3.0) * 0.5
+        let cellInsetW: CGFloat = cellW - 1.0
+        let cellInsetH: CGFloat = rowHeight - 1.0
         var curY = y + headerH
         for row in rows {
-            drawText(row.symbol, in: CGRect(x: x + 4, y: curY + (rowHeight - fontSize - 3) * 0.5, width: symW - 6, height: rowHeight), font: .systemFont(ofSize: fontSize, weight: .bold), color: inkColor, alignment: .left)
+            let labelY: CGFloat = curY + textOffsetY
+            drawText(row.symbol, in: CGRect(x: x + 4, y: labelY, width: symW - 6, height: rowHeight), font: .systemFont(ofSize: fontSize, weight: .bold), color: inkColor, alignment: .left)
             for sIdx in 0..<slots.count {
                 let val = sIdx < row.intraday13Slots.count ? max(0.0, OptionAnalyticsEngine.finite(row.intraday13Slots[sIdx])) : 0.0
                 let normalized = pow(min(max(val / maxCell, 0.0), 1.0), 0.52)
                 let (cellFill, cellInk) = rampColorAndInk(ratio: normalized)
-                let cellRect = CGRect(x: x + symW + CGFloat(sIdx) * cellW + 0.5, y: curY + 0.5, width: cellW - 1.0, height: rowHeight - 1.0)
+                let cellX: CGFloat = x + symW + CGFloat(sIdx) * cellW
+                let cellRect = CGRect(x: cellX + 0.5, y: curY + 0.5, width: cellInsetW, height: cellInsetH)
                 fillRect(cg: cg, rect: cellRect, color: cellFill)
                 drawText(
                     String(format: "%.1f", val),
-                    in: CGRect(x: cellRect.minX, y: curY + (rowHeight - fontSize - 3) * 0.5, width: cellRect.width, height: rowHeight),
+                    in: CGRect(x: cellRect.minX, y: labelY, width: cellRect.width, height: rowHeight),
                     font: .monospacedDigitSystemFont(ofSize: fontSize, weight: normalized >= 0.65 ? .semibold : .regular),
                     color: cellInk,
                     alignment: .center
@@ -2710,8 +2724,10 @@ public enum OptionReportRenderer: Sendable {
         let linePath = UIBezierPath()
         let fillPath = UIBezierPath()
         for (idx, v) in vols.enumerated() {
-            let px = rect.minX + pad + (CGFloat(idx) / CGFloat(vols.count - 1)) * plotW
-            let py = rect.minY + pad + (1.0 - CGFloat((v - lo) / span)) * plotH
+            let xFrac: CGFloat = CGFloat(idx) / CGFloat(vols.count - 1)
+            let yFrac: CGFloat = 1.0 - CGFloat((v - lo) / span)
+            let px: CGFloat = rect.minX + pad + xFrac * plotW
+            let py: CGFloat = rect.minY + pad + yFrac * plotH
             let pt = CGPoint(x: px, y: py)
             if idx == 0 {
                 linePath.move(to: pt)
@@ -2764,8 +2780,16 @@ public enum OptionReportRenderer: Sendable {
         let pw = max(10, rect.width - pad * 2)
         let ph = max(10, rect.height - pad * 2)
 
-        func mx(_ sx: Double) -> CGFloat { rect.minX + pad + CGFloat((sx - xMin) / max(0.5, xMax - xMin)) * pw }
-        func my(_ sy: Double) -> CGFloat { rect.minY + pad + CGFloat(1.0 - (sy - yMin) / max(0.5, yMax - yMin)) * ph }
+        let xSpan: Double = max(0.5, xMax - xMin)
+        let ySpan: Double = max(0.5, yMax - yMin)
+        func mx(_ sx: Double) -> CGFloat {
+            let norm: CGFloat = CGFloat((sx - xMin) / xSpan)
+            return rect.minX + pad + norm * pw
+        }
+        func my(_ sy: Double) -> CGFloat {
+            let norm: CGFloat = CGFloat(1.0 - (sy - yMin) / ySpan)
+            return rect.minY + pad + norm * ph
+        }
 
         let zx = mx(0.0)
         let zy = my(0.0)
