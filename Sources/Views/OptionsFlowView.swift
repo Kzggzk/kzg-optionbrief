@@ -148,6 +148,7 @@ public struct OptionsFlowView: View {
         ScrollView(.vertical, showsIndicators: true) {
             LazyVStack(alignment: .leading, spacing: 16) {
                 darkInkFlowHeroBanner
+                flowIntelligenceStripCard
                 signalFilterControlPanel
                 focusedSymbolAndConsoleSection
                 structureMapCard
@@ -336,6 +337,280 @@ public struct OptionsFlowView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("flow_history_jump_btn")
         }
+    }
+
+    // MARK: - 1b. v1.02 Flow Intelligence Strip & 1-Tap Smart Preset Filter Bar
+
+    private var flowIntelligenceStripCard: some View {
+        let intelligence = OptionAnalyticsEngine.flowIntelligenceSummary(entries: viewModel.filteredFlowEntries)
+        let isNetBullish = intelligence.netBullBearMillions >= 0.0
+        let netDeltaColor = isNetBullish ? palette.bullishTerracotta : palette.bearishCobalt
+        let isBlockPresetActive = viewModel.flowFilter.minPremiumMillions >= 5.0
+        let isSweepPresetActive = viewModel.flowFilter.selectedOrderType == .sweep
+        let isZeroDTEPresetActive = viewModel.flowFilter.selectedExpiry == .dte0
+        let isLeapPresetActive = viewModel.flowFilter.selectedExpiry == .leap
+
+        let metricCols = Array(repeating: GridItem(.flexible(), spacing: 8), count: isRegularWidth ? 4 : 2)
+        let presetCols = Array(repeating: GridItem(.flexible(), spacing: 7), count: isRegularWidth ? 4 : 2)
+
+        return VStack(alignment: .leading, spacing: 12) {
+            // Header
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.t("资金流智能引擎", "FLOW INTELLIGENCE", lang))
+                        .font(OptionTypography.eyebrow)
+                        .tracking(isChinese ? 0.2 : 0.7)
+                        .foregroundStyle(palette.isDark ? palette.accentGold : palette.accentGoldSoft)
+
+                    Text(L10n.t("异动扫单与机构大单集群", "Flow Intelligence", lang))
+                        .font(OptionTypography.cardTitle)
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.88)
+                }
+
+                Spacer(minLength: 4)
+
+                if viewModel.flowFilter.isActive {
+                    Button {
+                        withAnimation(editorialAnimation) {
+                            viewModel.resetFlowFilters()
+                        }
+                    } label: {
+                        EditorialBadge(
+                            L10n.CommonText.reset(lang),
+                            tone: .gold,
+                            systemImage: "arrow.counterclockwise"
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("flow_intelligence_reset_btn")
+                } else {
+                    EditorialBadge(
+                        "\(filteredEntries.count)/\(allEntries.count)",
+                        tone: .neutral,
+                        isMonospaced: true
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+
+            // 4 Live Institutional Metrics (recalculated live on every filter mutation)
+            LazyVGrid(columns: metricCols, spacing: 8) {
+                intelligenceMetricTile(
+                    eyebrow: L10n.t("筛选总权利金", "TOTAL NOTIONAL", lang),
+                    value: OptionAnalyticsEngine.safeFormatPremium(millions: intelligence.totalNotionalMillions),
+                    subtitle: isChinese
+                        ? "\(filteredEntries.count) 条 · \(intelligence.institutionalBlockCount) 笔大单"
+                        : "\(filteredEntries.count) prints · \(intelligence.institutionalBlockCount) blocks",
+                    valueColor: palette.inkPrimary,
+                    railColor: palette.accentGold
+                )
+
+                intelligenceMetricTile(
+                    eyebrow: L10n.t("多空净差额", "NET BULL-BEAR Δ", lang),
+                    value: formatSignedPremium(millions: intelligence.netBullBearMillions),
+                    subtitle: isNetBullish
+                        ? L10n.t("看涨资金净流入", "Call-side net lead", lang)
+                        : L10n.t("看跌对冲净流入", "Put-side net lead", lang),
+                    valueColor: netDeltaColor,
+                    railColor: netDeltaColor
+                )
+
+                intelligenceMetricTile(
+                    eyebrow: L10n.t("扫单占比", "SWEEP SHARE", lang),
+                    value: OptionAnalyticsEngine.safeFormatPct(intelligence.sweepSharePct, decimals: 1, showPlus: false),
+                    subtitle: isChinese
+                        ? "\(intelligence.aggressiveSweepCount) 笔激进扫单"
+                        : "\(intelligence.aggressiveSweepCount) aggressive sweeps",
+                    valueColor: palette.inkPrimary,
+                    railColor: palette.bullishTerracotta
+                )
+
+                intelligenceMetricTile(
+                    eyebrow: L10n.t("单笔均额", "AVG TICKET", lang),
+                    value: OptionAnalyticsEngine.safeFormatPremium(millions: intelligence.averageTicketMillions),
+                    subtitle: "0DTE \(intelligence.zeroDTEScalpCount) · LEAP \(intelligence.leapPositioningCount)",
+                    valueColor: palette.inkPrimary,
+                    railColor: palette.bearishCobalt
+                )
+            }
+
+            HairlineDivider(isGold: true)
+
+            // 1-Tap Smart Preset Filter Bar
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L10n.t("一键智能预设筛选", "1-TAP SMART PRESETS", lang))
+                    .font(OptionTypography.eyebrow)
+                    .tracking(isChinese ? 0.2 : 0.6)
+                    .foregroundStyle(palette.inkMuted)
+
+                LazyVGrid(columns: presetCols, spacing: 7) {
+                    smartPresetPill(
+                        title: L10n.t("机构大单 ≥$5M", "Blocks $5M+", lang),
+                        iconName: "building.columns.fill",
+                        count: intelligence.institutionalBlockCount,
+                        isSelected: isBlockPresetActive,
+                        accentColor: palette.accentGold,
+                        identifier: "flow_preset_block"
+                    ) {
+                        HapticsManager.shared.playFilterToggle()
+                        withAnimation(snappyAnimation) {
+                            viewModel.flowFilter.minPremiumMillions = isBlockPresetActive ? 0.0 : 5.0
+                        }
+                    }
+
+                    smartPresetPill(
+                        title: L10n.t("扫单异动", "Sweeps", lang),
+                        iconName: "bolt.fill",
+                        count: intelligence.aggressiveSweepCount,
+                        isSelected: isSweepPresetActive,
+                        accentColor: palette.bullishTerracotta,
+                        identifier: "flow_preset_sweep"
+                    ) {
+                        withAnimation(snappyAnimation) {
+                            viewModel.toggleFlowOrderType(.sweep)
+                        }
+                    }
+
+                    smartPresetPill(
+                        title: L10n.t("0DTE 末日", "0DTE Scalp", lang),
+                        iconName: "flame.fill",
+                        count: intelligence.zeroDTEScalpCount,
+                        isSelected: isZeroDTEPresetActive,
+                        accentColor: palette.bullishTerracotta,
+                        identifier: "flow_preset_0dte"
+                    ) {
+                        withAnimation(snappyAnimation) {
+                            viewModel.toggleFlowExpiry(.dte0)
+                        }
+                    }
+
+                    smartPresetPill(
+                        title: L10n.t("LEAP 远期", "LEAP Flow", lang),
+                        iconName: "calendar.badge.clock",
+                        count: intelligence.leapPositioningCount,
+                        isSelected: isLeapPresetActive,
+                        accentColor: palette.bearishCobalt,
+                        identifier: "flow_preset_leap"
+                    ) {
+                        withAnimation(snappyAnimation) {
+                            viewModel.toggleFlowExpiry(.leap)
+                        }
+                    }
+                }
+            }
+        }
+        .editorialCard(accent: .gold, padding: isRegularWidth ? 16 : 13)
+    }
+
+    private func intelligenceMetricTile(
+        eyebrow: String,
+        value: String,
+        subtitle: String,
+        valueColor: Color,
+        railColor: Color
+    ) -> some View {
+        HStack(spacing: 0) {
+            Rectangle()
+                .fill(railColor)
+                .frame(width: 3)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(eyebrow)
+                    .font(OptionTypography.micro)
+                    .foregroundStyle(palette.inkMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+
+                Text(value)
+                    .font(OptionTypography.kpiCompact)
+                    .optionTabularDigits()
+                    .foregroundStyle(valueColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+
+                Text(subtitle)
+                    .font(OptionTypography.monoMicro)
+                    .optionTabularDigits()
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(palette.surfaceElevated)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(palette.hairline, lineWidth: 1)
+        )
+    }
+
+    private func smartPresetPill(
+        title: String,
+        iconName: String,
+        count: Int,
+        isSelected: Bool,
+        accentColor: Color,
+        identifier: String,
+        action: @escaping @MainActor () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: iconName)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(isSelected ? palette.accentGold : accentColor)
+
+                Text(title)
+                    .font(.system(size: 12, weight: isSelected ? .bold : .semibold))
+                    .foregroundStyle(isSelected ? palette.heroInkText : palette.inkPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+
+                Spacer(minLength: 2)
+
+                Text("\(count)")
+                    .font(OptionTypography.monoMicro)
+                    .optionTabularDigits()
+                    .foregroundStyle(isSelected ? palette.accentGold : palette.inkSecondary)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(isSelected ? palette.accentGold.opacity(0.18) : palette.surfaceSubtle)
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
+            }
+            .padding(.horizontal, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minHeight: 38)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isSelected ? palette.heroInkSurface : palette.surfaceElevated)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(isSelected ? palette.accentGold : palette.hairline, lineWidth: isSelected ? 1.25 : 1.0)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+    }
+
+    private func formatSignedPremium(millions: Double) -> String {
+        let safe = OptionAnalyticsEngine.finite(millions)
+        if safe > 1e-6 {
+            return "+\(OptionAnalyticsEngine.safeFormatPremium(millions: safe))"
+        }
+        return OptionAnalyticsEngine.safeFormatPremium(millions: safe)
     }
 
     // MARK: - 2. Signal Filter Control Panel & 16-Ticker Dark Matrix
@@ -1370,13 +1645,17 @@ public struct OptionsFlowView: View {
 
             VStack(spacing: 8) {
                 ForEach(OptionStrategyCategory.allCases) { category in
-                    HStack(alignment: .center, spacing: 8) {
+                    HStack(alignment: .center, spacing: isRegularWidth ? 8 : 6) {
                         Text(isChinese ? category.titleZH : category.titleEN)
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(size: isRegularWidth ? 11 : 10.5, weight: .bold))
                             .foregroundStyle(palette.inkPrimary)
                             .lineLimit(1)
-                            .padding(.horizontal, 8)
-                            .frame(width: isChinese ? 54 : 84, alignment: .center)
+                            .minimumScaleFactor(0.82)
+                            .padding(.horizontal, isRegularWidth ? 8 : 5)
+                            .frame(
+                                width: isRegularWidth ? (isChinese ? 54 : 84) : (isChinese ? 44 : 68),
+                                alignment: .center
+                            )
                             .frame(minHeight: 36)
                             .background(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -1387,13 +1666,12 @@ public struct OptionsFlowView: View {
                                     .strokeBorder(palette.hairlineStrong, lineWidth: 0.9)
                             )
 
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 7) {
-                                ForEach(category.tags) { tag in
-                                    strategyTagChip(tag)
-                                }
+                        HStack(spacing: isRegularWidth ? 7 : 5) {
+                            ForEach(category.tags) { tag in
+                                strategyTagChip(tag)
                             }
                         }
+                        .frame(maxWidth: .infinity)
                     }
                 }
             }
@@ -1410,19 +1688,24 @@ public struct OptionsFlowView: View {
                 viewModel.toggleFlowStrategyTag(tag)
             }
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 3) {
                 Text(isChinese ? tag.titleZH : tag.titleEN)
-                    .font(.system(size: 12, weight: isSelected ? .bold : .medium))
+                    .font(.system(size: isRegularWidth ? 12 : 11.5, weight: isSelected ? .bold : .medium))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.82)
                 if count > 0 {
                     Text("\(count)")
                         .font(OptionTypography.monoMicro)
                         .optionTabularDigits()
                         .foregroundStyle(isSelected ? palette.accentGold : palette.inkMuted)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(1)
                 }
             }
             .foregroundStyle(isSelected ? palette.inkPrimary : (count > 0 ? palette.inkPrimary : palette.inkMuted))
-            .padding(.horizontal, 10)
+            .padding(.horizontal, isRegularWidth ? 10 : 5)
+            .frame(maxWidth: .infinity)
             .frame(minHeight: 36)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)

@@ -348,9 +348,11 @@ final class OptionBriefTests: XCTestCase {
     func testDefaultChangelogEntryV100() {
         let log = EmbeddedOptionBaseline.defaultChangelog()
         XCTAssertFalse(log.isEmpty)
-        XCTAssertEqual(log.first?.version, "1.00")
-        XCTAssertFalse(log.first?.highlightsEN.isEmpty ?? true)
-        XCTAssertFalse(log.first?.highlightsZH.isEmpty ?? true)
+        let v100 = log.first(where: { $0.version == "1.00" })
+        XCTAssertNotNil(v100)
+        XCTAssertEqual(log.last?.version, "1.00")
+        XCTAssertFalse(v100?.highlightsEN.isEmpty ?? true)
+        XCTAssertFalse(v100?.highlightsZH.isEmpty ?? true)
     }
 
     func testModelComputedPropertiesAndTaxonomyIntegrity() {
@@ -2555,5 +2557,512 @@ final class OptionBriefTests: XCTestCase {
         let pdfMagic = Data("%PDF-".utf8)
         XCTAssertEqual(pdfData.prefix(5), pdfMagic)
     }
+
+    // MARK: - 8. Wave A (v1.01–v1.03) Quantitative Engine & Changelog Tests
+
+    private func makeSyntheticFlow(
+        id: String = "f-1",
+        symbol: String = "NVDA",
+        lane: OptionAssetLane = .singleStock,
+        expiryBucket: ExpiryBucket = .dte0,
+        premiumMillions: Double = 300.0,
+        orderType: FlowOrderType = .sweep,
+        strategyTag: OptionStrategyTag = .longCall,
+        isBullish: Bool = true
+    ) -> OptionFlowEntry {
+        OptionFlowEntry(
+            id: id,
+            time: "10:00",
+            symbol: symbol,
+            lane: lane,
+            strategyText: "Sweep 1218.C.140",
+            expiryBucket: expiryBucket,
+            premiumMillions: premiumMillions,
+            orderType: orderType,
+            strategyTag: strategyTag,
+            isBullish: isBullish,
+            hits: 5,
+            contractTicker: "O:\(symbol)261218C00140000",
+            deltaPct: 25.0
+        )
+    }
+
+    // MARK: 8A. Flow Intelligence Summary
+
+    func testFlowIntelligenceSummaryCanonical28Baseline() {
+        let flows = EmbeddedOptionBaseline.defaultSnapshot().flowEntries
+        let summary = OptionAnalyticsEngine.flowIntelligenceSummary(entries: flows)
+
+        XCTAssertEqual(summary.totalNotionalMillions, 22_701.1, accuracy: 0.2)
+        XCTAssertEqual(summary.netBullBearMillions, 2_573.1, accuracy: 0.2)
+        XCTAssertEqual(summary.sweepSharePct, 38.71, accuracy: 0.05)
+        XCTAssertEqual(summary.averageTicketMillions, 810.75, accuracy: 0.1)
+        XCTAssertEqual(summary.institutionalBlockCount, 18)
+        XCTAssertEqual(summary.aggressiveSweepCount, 6)
+        XCTAssertEqual(summary.leapPositioningCount, 2)
+        XCTAssertEqual(summary.zeroDTEScalpCount, 10)
+    }
+
+    func testFlowIntelligenceSummaryEmptyInputReturnsZeroedSummary() {
+        let summary = OptionAnalyticsEngine.flowIntelligenceSummary(entries: [])
+        XCTAssertEqual(summary.totalNotionalMillions, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(summary.netBullBearMillions, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(summary.sweepSharePct, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(summary.averageTicketMillions, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(summary.institutionalBlockCount, 0)
+        XCTAssertEqual(summary.aggressiveSweepCount, 0)
+        XCTAssertEqual(summary.leapPositioningCount, 0)
+        XCTAssertEqual(summary.zeroDTEScalpCount, 0)
+    }
+
+    func testFlowIntelligenceSummarySingleBullishBlockZeroDTESweep() {
+        let entry = makeSyntheticFlow(
+            id: "single-block",
+            expiryBucket: .dte0,
+            premiumMillions: 500.0,
+            orderType: .sweep,
+            isBullish: true
+        )
+        let summary = OptionAnalyticsEngine.flowIntelligenceSummary(entries: [entry])
+        XCTAssertEqual(summary.totalNotionalMillions, 500.0, accuracy: 1e-6)
+        XCTAssertEqual(summary.netBullBearMillions, 500.0, accuracy: 1e-6)
+        XCTAssertEqual(summary.sweepSharePct, 100.0, accuracy: 1e-6)
+        XCTAssertEqual(summary.averageTicketMillions, 500.0, accuracy: 1e-6)
+        XCTAssertEqual(summary.institutionalBlockCount, 1)
+        XCTAssertEqual(summary.aggressiveSweepCount, 1)
+        XCTAssertEqual(summary.leapPositioningCount, 0)
+        XCTAssertEqual(summary.zeroDTEScalpCount, 1)
+    }
+
+    func testFlowIntelligenceSummaryBearishNetDeltaAndBlockThresholdBoundary() {
+        let entries = [
+            makeSyntheticFlow(id: "f1", expiryBucket: .monthly, premiumMillions: 249.99, orderType: .spread, isBullish: true),
+            makeSyntheticFlow(id: "f2", expiryBucket: .leap, premiumMillions: 250.00, orderType: .sweep, isBullish: false),
+            makeSyntheticFlow(id: "f3", expiryBucket: .dte0, premiumMillions: 500.01, orderType: .defense, isBullish: false)
+        ]
+        let summary = OptionAnalyticsEngine.flowIntelligenceSummary(entries: entries)
+        XCTAssertEqual(summary.totalNotionalMillions, 1000.0, accuracy: 0.02)
+        XCTAssertEqual(summary.netBullBearMillions, -500.02, accuracy: 0.02)
+        XCTAssertEqual(summary.sweepSharePct, 25.0, accuracy: 0.02)
+        XCTAssertEqual(summary.averageTicketMillions, 1000.0 / 3.0, accuracy: 0.02)
+        XCTAssertEqual(summary.institutionalBlockCount, 2)
+        XCTAssertEqual(summary.aggressiveSweepCount, 1)
+        XCTAssertEqual(summary.leapPositioningCount, 1)
+        XCTAssertEqual(summary.zeroDTEScalpCount, 1)
+    }
+
+    func testFlowIntelligenceSummaryNaNInfinityAndNegativePremiumGuards() {
+        let entries = [
+            makeSyntheticFlow(id: "nan", expiryBucket: .dte0, premiumMillions: .nan, orderType: .sweep, isBullish: true),
+            makeSyntheticFlow(id: "inf", expiryBucket: .leap, premiumMillions: .infinity, orderType: .sweep, isBullish: false),
+            makeSyntheticFlow(id: "neg", expiryBucket: .w1, premiumMillions: -400.0, orderType: .spread, isBullish: true),
+            makeSyntheticFlow(id: "ok", expiryBucket: .monthly, premiumMillions: 400.0, orderType: .sweep, isBullish: true)
+        ]
+        let summary = OptionAnalyticsEngine.flowIntelligenceSummary(entries: entries)
+        XCTAssertTrue(summary.totalNotionalMillions.isFinite)
+        XCTAssertTrue(summary.netBullBearMillions.isFinite)
+        XCTAssertTrue(summary.sweepSharePct.isFinite)
+        XCTAssertTrue(summary.averageTicketMillions.isFinite)
+        XCTAssertEqual(summary.totalNotionalMillions, 400.0, accuracy: 1e-6)
+        XCTAssertEqual(summary.netBullBearMillions, 400.0, accuracy: 1e-6)
+        XCTAssertEqual(summary.sweepSharePct, 100.0, accuracy: 1e-6)
+        XCTAssertEqual(summary.averageTicketMillions, 100.0, accuracy: 1e-6)
+        XCTAssertEqual(summary.institutionalBlockCount, 1)
+        XCTAssertEqual(summary.aggressiveSweepCount, 3)
+        XCTAssertEqual(summary.leapPositioningCount, 1)
+        XCTAssertEqual(summary.zeroDTEScalpCount, 1)
+    }
+
+    func testFlowIntelligenceSummaryZeroNotionalAvoidsDivisionByZero() {
+        let entries = [
+            makeSyntheticFlow(id: "z1", premiumMillions: 0.0, orderType: .sweep, isBullish: true),
+            makeSyntheticFlow(id: "z2", premiumMillions: 0.0, orderType: .spread, isBullish: false)
+        ]
+        let summary = OptionAnalyticsEngine.flowIntelligenceSummary(entries: entries)
+        XCTAssertEqual(summary.totalNotionalMillions, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(summary.sweepSharePct, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(summary.averageTicketMillions, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(summary.aggressiveSweepCount, 1)
+    }
+
+    // MARK: 8B. Rotation Velocity Trails
+
+    func testRotationVelocityTrailsCanonical38Universe() throws {
+        let rows = EmbeddedOptionBaseline.defaultSnapshot().allRankedRows
+        let trails = OptionAnalyticsEngine.rotationVelocityTrails(rows: rows)
+
+        XCTAssertEqual(trails.count, 38)
+        XCTAssertEqual(Set(trails.map(\.id)).count, 38)
+        XCTAssertEqual(trails.first?.symbol, "XLE")
+
+        for idx in 1..<trails.count {
+            XCTAssertGreaterThanOrEqual(trails[idx - 1].velocityMagnitude, trails[idx].velocityMagnitude)
+        }
+
+        let rowBySymbol = Dictionary(rows.map { ($0.symbol, $0) }, uniquingKeysWith: { first, _ in first })
+        for trail in trails {
+            XCTAssertEqual(trail.points.count, 3)
+            XCTAssertTrue(trail.velocityMagnitude.isFinite && trail.velocityMagnitude >= 0.0)
+            for pt in trail.points {
+                XCTAssertTrue(pt.volDeltaPct.isFinite && pt.premDeltaPct.isFinite)
+            }
+            let row = try XCTUnwrap(rowBySymbol[trail.symbol])
+            let latestPt = try XCTUnwrap(trail.points.last)
+            XCTAssertEqual(latestPt.volDeltaPct, row.volDelta20DPct, accuracy: 0.01)
+            XCTAssertEqual(latestPt.premDeltaPct, row.premDelta20DPct, accuracy: 0.01)
+        }
+    }
+
+    func testRotationVelocityTrailsEmptyInput() {
+        XCTAssertTrue(OptionAnalyticsEngine.rotationVelocityTrails(rows: []).isEmpty)
+    }
+
+    func testRotationVelocityTrailsDeterministicEquatability() {
+        let rows = EmbeddedOptionBaseline.defaultSnapshot().allRankedRows
+        let first = OptionAnalyticsEngine.rotationVelocityTrails(rows: rows)
+        let second = OptionAnalyticsEngine.rotationVelocityTrails(rows: rows)
+        XCTAssertEqual(first, second)
+    }
+
+    func testRotationVelocityTrailsShortEmptyAndCorruptSparklineFallback() throws {
+        let emptySpark = makeSyntheticRow(symbol: "A", volDelta20DPct: 60.0, premDelta20DPct: 90.0, sparkline60D: [])
+        let twoSpark = makeSyntheticRow(symbol: "B", volDelta20DPct: -30.0, premDelta20DPct: -40.0, sparkline60D: [80.0, 70.0])
+        let nanSpark = makeSyntheticRow(symbol: "C", volDelta20DPct: 20.0, premDelta20DPct: 10.0, sparkline60D: [.nan, .infinity, -5.0])
+        let flatZero = makeSyntheticRow(symbol: "D", volDelta20DPct: 0.0, premDelta20DPct: 0.0, sparkline60D: [])
+
+        let trails = OptionAnalyticsEngine.rotationVelocityTrails(rows: [emptySpark, twoSpark, nanSpark, flatZero])
+        XCTAssertEqual(trails.count, 4)
+
+        for trail in trails {
+            XCTAssertEqual(trail.points.count, 3)
+            XCTAssertTrue(trail.velocityMagnitude.isFinite && trail.velocityMagnitude >= 0.0)
+            XCTAssertTrue(trail.points.allSatisfy { $0.volDeltaPct.isFinite && $0.premDeltaPct.isFinite })
+        }
+
+        let zeroTrail = try XCTUnwrap(trails.first(where: { $0.symbol == "D" }))
+        XCTAssertEqual(zeroTrail.velocityMagnitude, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(zeroTrail.points.last, RotationTrailPoint(volDeltaPct: 0.0, premDeltaPct: 0.0))
+    }
+
+    func testRotationVelocityTrailsExtremeAndNaNDeltasClampedSafely() throws {
+        let nanRow = makeSyntheticRow(symbol: "NAN", volDelta20DPct: .nan, premDelta20DPct: -.infinity, sparkline60D: [10, 20, 30])
+        let hugeRow = makeSyntheticRow(symbol: "HUGE", volDelta20DPct: 99_999.0, premDelta20DPct: 99_999.0, sparkline60D: [10, 20, 30])
+        let deepNeg = makeSyntheticRow(symbol: "NEG", volDelta20DPct: -500.0, premDelta20DPct: -500.0, sparkline60D: [30, 20, 10])
+
+        let trails = OptionAnalyticsEngine.rotationVelocityTrails(rows: [nanRow, hugeRow, deepNeg])
+        XCTAssertEqual(trails.count, 3)
+        for trail in trails {
+            XCTAssertTrue(trail.velocityMagnitude.isFinite && trail.velocityMagnitude >= 0.0)
+            for pt in trail.points {
+                XCTAssertTrue(pt.volDeltaPct.isFinite && pt.volDeltaPct >= -99.0 && pt.volDeltaPct <= 2000.0)
+                XCTAssertTrue(pt.premDeltaPct.isFinite && pt.premDeltaPct >= -99.0 && pt.premDeltaPct <= 5000.0)
+            }
+        }
+
+        let hugeTrail = try XCTUnwrap(trails.first(where: { $0.symbol == "HUGE" }))
+        XCTAssertEqual(hugeTrail.points.last?.volDeltaPct ?? 0, 2000.0, accuracy: 1e-6)
+        XCTAssertEqual(hugeTrail.points.last?.premDeltaPct ?? 0, 5000.0, accuracy: 1e-6)
+    }
+
+    // MARK: 8C. Lane Centroids
+
+    func testLaneCentroidsCanonical38ThreeLanesBoundedAndOrdered() {
+        let snap = EmbeddedOptionBaseline.defaultSnapshot()
+        let centroids = OptionAnalyticsEngine.laneCentroids(rows: snap.allRankedRows)
+
+        XCTAssertEqual(centroids.map(\.lane), [.index, .etf, .singleStock])
+        XCTAssertEqual(centroids.map(\.id), ["index", "etf", "single_stock"])
+        XCTAssertEqual(centroids.map(\.count), [3, 10, 25])
+
+        for centroid in centroids {
+            let laneRows = snap.allRankedRows.filter { $0.lane == centroid.lane }
+            let minVol = laneRows.map(\.volDelta20DPct).min() ?? 0
+            let maxVol = laneRows.map(\.volDelta20DPct).max() ?? 0
+            let minPrem = laneRows.map(\.premDelta20DPct).min() ?? 0
+            let maxPrem = laneRows.map(\.premDelta20DPct).max() ?? 0
+
+            XCTAssertTrue(centroid.avgVolDeltaPct.isFinite && centroid.avgPremDeltaPct.isFinite)
+            XCTAssertGreaterThanOrEqual(centroid.avgVolDeltaPct, minVol - 1e-6)
+            XCTAssertLessThanOrEqual(centroid.avgVolDeltaPct, maxVol + 1e-6)
+            XCTAssertGreaterThanOrEqual(centroid.avgPremDeltaPct, minPrem - 1e-6)
+            XCTAssertLessThanOrEqual(centroid.avgPremDeltaPct, maxPrem + 1e-6)
+        }
+    }
+
+    func testLaneCentroidsEmptyInput() {
+        XCTAssertTrue(OptionAnalyticsEngine.laneCentroids(rows: []).isEmpty)
+    }
+
+    func testLaneCentroidsSingleLaneSubsetOmitsMissingLanes() {
+        let etfOnly = EmbeddedOptionBaseline.defaultSnapshot().etfRows
+        let centroids = OptionAnalyticsEngine.laneCentroids(rows: etfOnly)
+        XCTAssertEqual(centroids.count, 1)
+        XCTAssertEqual(centroids.first?.lane, .etf)
+        XCTAssertEqual(centroids.first?.count, 10)
+    }
+
+    func testLaneCentroidsVolumeWeightedAndZeroWeightArithmeticFallback() throws {
+        let r1 = makeSyntheticRow(symbol: "A", lane: .index, volumeTenK: 100.0, volDelta20DPct: 10.0, premDelta20DPct: 20.0)
+        let r2 = makeSyntheticRow(symbol: "B", lane: .index, volumeTenK: 300.0, volDelta20DPct: 50.0, premDelta20DPct: 100.0)
+        let weighted = try XCTUnwrap(OptionAnalyticsEngine.laneCentroids(rows: [r1, r2]).first)
+        // (100*10 + 300*50)/400 = 40.0; (100*20 + 300*100)/400 = 80.0
+        XCTAssertEqual(weighted.avgVolDeltaPct, 40.0, accuracy: 1e-6)
+        XCTAssertEqual(weighted.avgPremDeltaPct, 80.0, accuracy: 1e-6)
+        XCTAssertEqual(weighted.count, 2)
+
+        let z1 = makeSyntheticRow(symbol: "Z1", lane: .etf, volumeTenK: 0.0, volDelta20DPct: -20.0, premDelta20DPct: 10.0)
+        let z2 = makeSyntheticRow(symbol: "Z2", lane: .etf, volumeTenK: 0.0, volDelta20DPct: 40.0, premDelta20DPct: 30.0)
+        let unweighted = try XCTUnwrap(OptionAnalyticsEngine.laneCentroids(rows: [z1, z2]).first)
+        XCTAssertEqual(unweighted.avgVolDeltaPct, 10.0, accuracy: 1e-6)
+        XCTAssertEqual(unweighted.avgPremDeltaPct, 20.0, accuracy: 1e-6)
+    }
+
+    func testLaneCentroidsNaNAndNegativeVolumeSafety() throws {
+        let bad1 = makeSyntheticRow(symbol: "BAD1", lane: .singleStock, volumeTenK: .nan, volDelta20DPct: .nan, premDelta20DPct: .infinity)
+        let bad2 = makeSyntheticRow(symbol: "BAD2", lane: .singleStock, volumeTenK: -50.0, volDelta20DPct: 30.0, premDelta20DPct: -10.0)
+        let centroid = try XCTUnwrap(OptionAnalyticsEngine.laneCentroids(rows: [bad1, bad2]).first)
+        XCTAssertEqual(centroid.count, 2)
+        XCTAssertTrue(centroid.avgVolDeltaPct.isFinite)
+        XCTAssertTrue(centroid.avgPremDeltaPct.isFinite)
+        XCTAssertEqual(centroid.avgVolDeltaPct, 15.0, accuracy: 1e-6)
+        XCTAssertEqual(centroid.avgPremDeltaPct, -5.0, accuracy: 1e-6)
+    }
+
+    // MARK: 8D. Peer Relative Rank
+
+    func testPeerRelativeRankCanonicalNVDAAndSOFIInStockLane() throws {
+        let snap = EmbeddedOptionBaseline.defaultSnapshot()
+        let nvda = try XCTUnwrap(snap.row(for: "NVDA"))
+        let sofi = try XCTUnwrap(snap.row(for: "SOFI"))
+        let riot = try XCTUnwrap(snap.row(for: "RIOT"))
+
+        let nvdaPeer = OptionAnalyticsEngine.peerRelativeRank(for: nvda, in: snap.allRankedRows)
+        XCTAssertEqual(nvdaPeer.lane, .singleStock)
+        XCTAssertEqual(nvdaPeer.laneRank, 1)
+        XCTAssertEqual(nvdaPeer.laneCount, 25)
+        XCTAssertEqual(nvdaPeer.volumePercentile, 100.0, accuracy: 0.01)
+
+        let sofiPeer = OptionAnalyticsEngine.peerRelativeRank(for: sofi, in: snap.allRankedRows)
+        XCTAssertEqual(sofiPeer.laneRank, 25)
+        XCTAssertEqual(sofiPeer.laneCount, 25)
+        XCTAssertEqual(sofiPeer.volumePercentile, 4.0, accuracy: 0.01)
+
+        let riotPeer = OptionAnalyticsEngine.peerRelativeRank(for: riot, in: snap.allRankedRows)
+        XCTAssertEqual(riotPeer.cpPercentile, 100.0, accuracy: 0.01)
+    }
+
+    func testPeerRelativeRankIndexAndETFLaneIsolation() throws {
+        let snap = EmbeddedOptionBaseline.defaultSnapshot()
+        let spy = try XCTUnwrap(snap.row(for: "SPY"))
+        let soxl = try XCTUnwrap(snap.row(for: "SOXL"))
+        let slv = try XCTUnwrap(snap.row(for: "SLV"))
+        let hyg = try XCTUnwrap(snap.row(for: "HYG"))
+
+        let spyPeer = OptionAnalyticsEngine.peerRelativeRank(for: spy, in: snap.allRankedRows)
+        XCTAssertEqual(spyPeer.lane, .index)
+        XCTAssertEqual(spyPeer.laneRank, 1)
+        XCTAssertEqual(spyPeer.laneCount, 3)
+        XCTAssertEqual(spyPeer.volumePercentile, 100.0, accuracy: 0.01)
+
+        let soxlPeer = OptionAnalyticsEngine.peerRelativeRank(for: soxl, in: snap.allRankedRows)
+        XCTAssertEqual(soxlPeer.lane, .etf)
+        XCTAssertEqual(soxlPeer.laneRank, 1)
+        XCTAssertEqual(soxlPeer.laneCount, 10)
+        XCTAssertEqual(soxlPeer.volumePercentile, 100.0, accuracy: 0.01)
+
+        let slvPeer = OptionAnalyticsEngine.peerRelativeRank(for: slv, in: snap.allRankedRows)
+        XCTAssertEqual(slvPeer.leapPercentile, 100.0, accuracy: 0.01)
+
+        let hygPeer = OptionAnalyticsEngine.peerRelativeRank(for: hyg, in: snap.allRankedRows)
+        XCTAssertEqual(hygPeer.lotSizePercentile, 100.0, accuracy: 0.01)
+    }
+
+    func testPeerRelativeRankMissingOrEmptyRowsSelfIncludesTarget() throws {
+        let snap = EmbeddedOptionBaseline.defaultSnapshot()
+        let spxw = try XCTUnwrap(snap.row(for: "SPXW"))
+
+        let emptyCohort = OptionAnalyticsEngine.peerRelativeRank(for: spxw, in: [])
+        XCTAssertEqual(emptyCohort.lane, .index)
+        XCTAssertEqual(emptyCohort.laneRank, 1)
+        XCTAssertEqual(emptyCohort.laneCount, 1)
+        XCTAssertEqual(emptyCohort.volumePercentile, 100.0, accuracy: 0.01)
+
+        // SPXW is in extraHeatmapRows, not allRankedRows; self-inclusion yields 4 index peers
+        let augmented = OptionAnalyticsEngine.peerRelativeRank(for: spxw, in: snap.allRankedRows)
+        XCTAssertEqual(augmented.laneCount, 4)
+        XCTAssertEqual(augmented.laneRank, 3) // SPY (1630.5) > QQQ (972.6) > SPXW (561.2) > IWM (194.6)
+        XCTAssertGreaterThan(augmented.volumePercentile, 0.0)
+        XCTAssertLessThanOrEqual(augmented.volumePercentile, 100.0)
+    }
+
+    func testPeerRelativeRankTiesAndMonotonicOrdering() {
+        let a = makeSyntheticRow(symbol: "A", lane: .etf, volumeTenK: 200, cpRatio: 2.0, leapCPRatio: 2.0, avgLotSize: 20)
+        let b = makeSyntheticRow(symbol: "B", lane: .etf, volumeTenK: 200, cpRatio: 1.5, leapCPRatio: 1.0, avgLotSize: 10)
+        let c = makeSyntheticRow(symbol: "C", lane: .etf, volumeTenK: 100, cpRatio: 1.0, leapCPRatio: 3.0, avgLotSize: 5)
+        let cohort = [a, b, c]
+
+        let peerA = OptionAnalyticsEngine.peerRelativeRank(for: a, in: cohort)
+        let peerB = OptionAnalyticsEngine.peerRelativeRank(for: b, in: cohort)
+        let peerC = OptionAnalyticsEngine.peerRelativeRank(for: c, in: cohort)
+
+        XCTAssertEqual(peerA.laneRank, 1)
+        XCTAssertEqual(peerB.laneRank, 1)
+        XCTAssertEqual(peerC.laneRank, 3)
+        XCTAssertEqual(peerA.volumePercentile, 100.0, accuracy: 0.01)
+        XCTAssertEqual(peerB.volumePercentile, 100.0, accuracy: 0.01)
+        XCTAssertGreaterThan(peerA.cpPercentile, peerB.cpPercentile)
+        XCTAssertGreaterThan(peerB.cpPercentile, peerC.cpPercentile)
+        XCTAssertEqual(peerC.leapPercentile, 100.0, accuracy: 0.01)
+        XCTAssertEqual(peerA.lotSizePercentile, 100.0, accuracy: 0.01)
+    }
+
+    func testPeerRelativeRankNaNMetricsFiniteSafety() {
+        let target = makeSyntheticRow(symbol: "NAN", lane: .singleStock, volumeTenK: .nan, cpRatio: .infinity, leapCPRatio: -.infinity, avgLotSize: 10)
+        let peer = makeSyntheticRow(symbol: "OK", lane: .singleStock, volumeTenK: 50.0, cpRatio: 1.2, leapCPRatio: 1.4, avgLotSize: 12)
+        let summary = OptionAnalyticsEngine.peerRelativeRank(for: target, in: [target, peer])
+
+        XCTAssertEqual(summary.laneCount, 2)
+        XCTAssertGreaterThanOrEqual(summary.laneRank, 1)
+        XCTAssertLessThanOrEqual(summary.laneRank, 2)
+        XCTAssertTrue(summary.volumePercentile.isFinite && summary.volumePercentile >= 0.0 && summary.volumePercentile <= 100.0)
+        XCTAssertTrue(summary.cpPercentile.isFinite && summary.cpPercentile >= 0.0 && summary.cpPercentile <= 100.0)
+        XCTAssertTrue(summary.leapPercentile.isFinite && summary.leapPercentile >= 0.0 && summary.leapPercentile <= 100.0)
+        XCTAssertTrue(summary.lotSizePercentile.isFinite && summary.lotSizePercentile >= 0.0 && summary.lotSizePercentile <= 100.0)
+    }
+
+    // MARK: 8E. Cumulative Intraday Profile
+
+    func testCumulativeIntradayProfileCanonical13BucketsMonotonicAndEndsAt100() throws {
+        let buckets = EmbeddedOptionBaseline.defaultSnapshot().intradayBuckets
+        let profile = OptionAnalyticsEngine.cumulativeIntradayProfile(buckets: buckets)
+
+        XCTAssertEqual(profile.count, 13)
+        XCTAssertEqual(profile.map(\.id), IntradayBucketMetric.allSlots)
+        XCTAssertEqual(profile.map(\.slot), IntradayBucketMetric.allSlots)
+
+        let first = try XCTUnwrap(profile.first)
+        let last = try XCTUnwrap(profile.last)
+        XCTAssertEqual(first.todayCumulativePct, 12.42, accuracy: 0.05)
+        XCTAssertEqual(first.avg20DCumulativePct, 13.88, accuracy: 0.05)
+        XCTAssertEqual(first.spreadPct, first.todayCumulativePct - first.avg20DCumulativePct, accuracy: 1e-6)
+        XCTAssertEqual(last.todayCumulativePct, 100.0, accuracy: 1e-9)
+        XCTAssertEqual(last.avg20DCumulativePct, 100.0, accuracy: 1e-9)
+        XCTAssertEqual(last.spreadPct, 0.0, accuracy: 1e-9)
+
+        for idx in 1..<profile.count {
+            XCTAssertGreaterThan(profile[idx].todayCumulativePct, profile[idx - 1].todayCumulativePct)
+            XCTAssertGreaterThan(profile[idx].avg20DCumulativePct, profile[idx - 1].avg20DCumulativePct)
+            XCTAssertEqual(
+                profile[idx].spreadPct,
+                profile[idx].todayCumulativePct - profile[idx].avg20DCumulativePct,
+                accuracy: 1e-6
+            )
+        }
+    }
+
+    func testCumulativeIntradayProfileEmptyInput() {
+        XCTAssertTrue(OptionAnalyticsEngine.cumulativeIntradayProfile(buckets: []).isEmpty)
+    }
+
+    func testCumulativeIntradayProfileSingleAndUniformBuckets() throws {
+        let single = [
+            IntradayBucketMetric(slot: "09:30", volumeTenK: 420.0, avg20DVolumeTenK: 300.0, deltaVs20DPct: 40.0, cpRatio: 1.5, isHot: true, isCool: false)
+        ]
+        let singleProfile = OptionAnalyticsEngine.cumulativeIntradayProfile(buckets: single)
+        XCTAssertEqual(singleProfile.count, 1)
+        let only = try XCTUnwrap(singleProfile.first)
+        XCTAssertEqual(only.todayCumulativePct, 100.0, accuracy: 1e-9)
+        XCTAssertEqual(only.avg20DCumulativePct, 100.0, accuracy: 1e-9)
+        XCTAssertEqual(only.spreadPct, 0.0, accuracy: 1e-9)
+
+        let uniformSlots = ["09:30", "11:00", "13:00", "15:30"]
+        let uniform = uniformSlots.map { slot in
+            IntradayBucketMetric(slot: slot, volumeTenK: 100.0, avg20DVolumeTenK: 100.0, deltaVs20DPct: 0.0, cpRatio: 1.0, isHot: false, isCool: false)
+        }
+        let uProfile = OptionAnalyticsEngine.cumulativeIntradayProfile(buckets: uniform)
+        XCTAssertEqual(uProfile.map(\.todayCumulativePct), [25.0, 50.0, 75.0, 100.0])
+        XCTAssertEqual(uProfile.map(\.avg20DCumulativePct), [25.0, 50.0, 75.0, 100.0])
+        XCTAssertTrue(uProfile.allSatisfy { abs($0.spreadPct) < 1e-9 })
+    }
+
+    func testCumulativeIntradayProfileFrontLoadedVsBackLoadedSpreadSign() throws {
+        let frontLoaded = [
+            IntradayBucketMetric(slot: "09:30", volumeTenK: 80.0, avg20DVolumeTenK: 20.0, deltaVs20DPct: 300.0, cpRatio: 1.4, isHot: true, isCool: false),
+            IntradayBucketMetric(slot: "15:30", volumeTenK: 20.0, avg20DVolumeTenK: 80.0, deltaVs20DPct: -75.0, cpRatio: 1.1, isHot: false, isCool: true)
+        ]
+        let frontProfile = OptionAnalyticsEngine.cumulativeIntradayProfile(buckets: frontLoaded)
+        XCTAssertEqual(try XCTUnwrap(frontProfile.first).spreadPct, 60.0, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(frontProfile.last).spreadPct, 0.0, accuracy: 1e-6)
+
+        let backLoaded = [
+            IntradayBucketMetric(slot: "09:30", volumeTenK: 20.0, avg20DVolumeTenK: 80.0, deltaVs20DPct: -75.0, cpRatio: 1.0, isHot: false, isCool: true),
+            IntradayBucketMetric(slot: "15:30", volumeTenK: 80.0, avg20DVolumeTenK: 20.0, deltaVs20DPct: 300.0, cpRatio: 1.5, isHot: true, isCool: false)
+        ]
+        let backProfile = OptionAnalyticsEngine.cumulativeIntradayProfile(buckets: backLoaded)
+        XCTAssertEqual(try XCTUnwrap(backProfile.first).spreadPct, -60.0, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(backProfile.last).spreadPct, 0.0, accuracy: 1e-6)
+    }
+
+    func testCumulativeIntradayProfileZeroAndNaNVolumesSafety() throws {
+        let zeros = [
+            IntradayBucketMetric(slot: "09:30", volumeTenK: 0.0, avg20DVolumeTenK: 0.0, deltaVs20DPct: 0.0, cpRatio: 1.0, isHot: false, isCool: false),
+            IntradayBucketMetric(slot: "15:30", volumeTenK: 0.0, avg20DVolumeTenK: 0.0, deltaVs20DPct: 0.0, cpRatio: 1.0, isHot: false, isCool: false)
+        ]
+        let zeroProfile = OptionAnalyticsEngine.cumulativeIntradayProfile(buckets: zeros)
+        XCTAssertEqual(zeroProfile.count, 2)
+        XCTAssertTrue(zeroProfile.allSatisfy { $0.todayCumulativePct == 0.0 && $0.avg20DCumulativePct == 0.0 && $0.spreadPct == 0.0 })
+
+        let mixed = [
+            IntradayBucketMetric(slot: "09:30", volumeTenK: .nan, avg20DVolumeTenK: .infinity, deltaVs20DPct: .nan, cpRatio: .nan, isHot: false, isCool: false),
+            IntradayBucketMetric(slot: "12:30", volumeTenK: -10.0, avg20DVolumeTenK: 50.0, deltaVs20DPct: 0.0, cpRatio: 1.0, isHot: false, isCool: false),
+            IntradayBucketMetric(slot: "15:30", volumeTenK: 100.0, avg20DVolumeTenK: 50.0, deltaVs20DPct: 100.0, cpRatio: 1.2, isHot: true, isCool: false)
+        ]
+        let mixedProfile = OptionAnalyticsEngine.cumulativeIntradayProfile(buckets: mixed)
+        XCTAssertEqual(mixedProfile.count, 3)
+        for idx in 0..<mixedProfile.count {
+            let pt = mixedProfile[idx]
+            XCTAssertTrue(pt.todayCumulativePct.isFinite && pt.todayCumulativePct >= 0.0 && pt.todayCumulativePct <= 100.0)
+            XCTAssertTrue(pt.avg20DCumulativePct.isFinite && pt.avg20DCumulativePct >= 0.0 && pt.avg20DCumulativePct <= 100.0)
+            XCTAssertTrue(pt.spreadPct.isFinite)
+            if idx > 0 {
+                XCTAssertGreaterThanOrEqual(pt.todayCumulativePct, mixedProfile[idx - 1].todayCumulativePct)
+                XCTAssertGreaterThanOrEqual(pt.avg20DCumulativePct, mixedProfile[idx - 1].avg20DCumulativePct)
+            }
+        }
+        XCTAssertEqual(try XCTUnwrap(mixedProfile.last).todayCumulativePct, 100.0, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(mixedProfile.last).avg20DCumulativePct, 100.0, accuracy: 1e-9)
+    }
+
+    // MARK: 8F. v1.03 Changelog Progression
+
+    func testDefaultChangelogV103ProgressionAndBilingualCompleteness() {
+        let log = EmbeddedOptionBaseline.defaultChangelog()
+        XCTAssertEqual(log.count, 4)
+        XCTAssertEqual(log.map(\.version), ["1.03", "1.02", "1.01", "1.00"])
+        XCTAssertEqual(log.map(\.id), ["v1.03", "v1.02", "v1.01", "v1.00"])
+        XCTAssertEqual(Set(log.map(\.id)).count, 4)
+
+        for entry in log {
+            XCTAssertEqual(entry.dateISO, "2026-12-20")
+            XCTAssertFalse(entry.titleEN.isEmpty)
+            XCTAssertFalse(entry.titleZH.isEmpty)
+            XCTAssertNotEqual(entry.titleEN, entry.titleZH)
+            XCTAssertGreaterThanOrEqual(entry.highlightsEN.count, 3)
+            XCTAssertGreaterThanOrEqual(entry.highlightsZH.count, 3)
+            XCTAssertTrue(entry.highlightsEN.allSatisfy { $0.isEmpty == false })
+            XCTAssertTrue(entry.highlightsZH.allSatisfy { $0.isEmpty == false })
+        }
+    }
+
+    @MainActor
+    func testViewModelExposesV103ChangelogLatestFirst() throws {
+        let (vm, suite) = try Self.makeTestViewModel()
+        defer { Self.cleanupDefaults(suite) }
+
+        XCTAssertEqual(vm.changelog.count, 4)
+        XCTAssertEqual(vm.changelog.first?.version, "1.03")
+        XCTAssertEqual(vm.changelog.last?.version, "1.00")
+    }
 }
+
 

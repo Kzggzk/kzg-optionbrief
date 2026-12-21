@@ -12,7 +12,15 @@ public struct IntradayView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private enum IntradayChartMode: String, CaseIterable, Identifiable, Sendable {
+        case buckets
+        case cumulative
+
+        var id: String { rawValue }
+    }
+
     @State private var lastScrubbedSlot: String? = nil
+    @State private var chartMode: IntradayChartMode = .buckets
 
     public init(viewModel: OptionBriefViewModel) {
         self.viewModel = viewModel
@@ -103,6 +111,23 @@ public struct IntradayView: View {
             return match
         }
         return buckets.first(where: { $0.slot == radar.peakShockSlot }) ?? buckets.first
+    }
+
+    private var cumulativePoints: [CumulativeIntradayPoint] {
+        OptionAnalyticsEngine.cumulativeIntradayProfile(buckets: buckets)
+    }
+
+    private var activeCumulativePoint: CumulativeIntradayPoint? {
+        let pts = cumulativePoints
+        guard pts.isEmpty == false else { return nil }
+        if let selected = viewModel.selectedIntradaySlot,
+           let match = pts.first(where: { $0.slot == selected }) {
+            return match
+        }
+        if let shockMatch = pts.first(where: { $0.slot == radar.peakShockSlot }) {
+            return shockMatch
+        }
+        return pts.last
     }
 
     private var openingLeadContractsTenK: Double {
@@ -462,61 +487,86 @@ public struct IntradayView: View {
             focusHeatmapRow(row)
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
+                // Row 1: Symbol + Volume + compact gold peak-slot tag
+                HStack(alignment: .center, spacing: 4) {
                     Text(row.symbol)
                         .font(OptionTypography.monoMetric)
                         .foregroundStyle(palette.inkPrimary)
-
-                    // Compact 3-segment O / M / C bar
-                    GeometryReader { geo in
-                        let w = max(1.0, geo.size.width)
-                        let wO = w * CGFloat(openP / segSum)
-                        let wM = w * CGFloat(midP / segSum)
-                        let wC = max(0.0, w - wO - wM)
-                        HStack(spacing: 1) {
-                            Rectangle()
-                                .fill(palette.bearishCobalt)
-                                .frame(width: max(2.0, wO))
-                            Rectangle()
-                                .fill(palette.positiveEmerald)
-                                .frame(width: max(2.0, wM))
-                            Rectangle()
-                                .fill(palette.bullishTerracotta)
-                                .frame(width: max(2.0, wC))
-                        }
-                        .clipShape(Capsule())
-                    }
-                    .frame(height: 5)
-
-                    Text(OptionAnalyticsEngine.safeFormatVolumeTenK(row.intradayTotalTenK, isChinese: isZH))
-                        .font(OptionTypography.monoTableBold)
-                        .monospacedDigit()
-                        .foregroundStyle(palette.inkPrimary)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                }
-
-                HStack(spacing: 4) {
-                    Text(
-                        isZH
-                            ? "开\(String(format: "%.0f%%", openP)) · 中\(String(format: "%.0f%%", midP)) · 尾\(String(format: "%.0f%%", closeP))"
-                            : "O \(String(format: "%.0f%%", openP)) · M \(String(format: "%.0f%%", midP)) · C \(String(format: "%.0f%%", closeP))"
-                    )
-                    .font(OptionTypography.monoMicro)
-                    .monospacedDigit()
-                    .foregroundStyle(palette.inkSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: true, vertical: false)
 
                     Spacer(minLength: 2)
 
+                    Text(OptionAnalyticsEngine.safeFormatVolumeTenK(row.intradayTotalTenK, isChinese: isZH))
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.74)
+
                     Text(row.peakSlotLabel)
-                        .font(OptionTypography.monoMicro)
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(palette.isDark ? palette.accentGold : palette.accentGoldSoft)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(palette.accentGold.opacity(palette.isDark ? 0.18 : 0.12))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .strokeBorder(palette.goldHairline, lineWidth: 0.7)
+                        )
+                }
+
+                // Row 2: Full-width stacked O / M / C horizontal bar
+                GeometryReader { geo in
+                    let w = max(1.0, geo.size.width)
+                    let usable = max(1.0, w - 3.0)
+                    let wO = usable * CGFloat(openP / segSum)
+                    let wM = usable * CGFloat(midP / segSum)
+                    let wC = max(0.0, usable - wO - wM)
+                    HStack(spacing: 1.5) {
+                        Rectangle()
+                            .fill(palette.bearishCobalt)
+                            .frame(width: max(2.0, wO))
+                        Rectangle()
+                            .fill(palette.positiveEmerald)
+                            .frame(width: max(2.0, wM))
+                        Rectangle()
+                            .fill(palette.bullishTerracotta)
+                            .frame(width: max(2.0, wC))
+                    }
+                    .clipShape(Capsule())
+                }
+                .frame(height: 5.5)
+
+                // Row 3: Crisp 3-column Open / Midday / Close shares (zero truncation)
+                HStack(spacing: 4) {
+                    omcShareMiniColumn(
+                        dotColor: palette.bearishCobalt,
+                        label: isZH ? "开" : "O",
+                        pct: openP,
+                        alignment: .leading
+                    )
+                    omcShareMiniColumn(
+                        dotColor: palette.positiveEmerald,
+                        label: isZH ? "中" : "M",
+                        pct: midP,
+                        alignment: .center
+                    )
+                    omcShareMiniColumn(
+                        dotColor: palette.bullishTerracotta,
+                        label: isZH ? "尾" : "C",
+                        pct: closeP,
+                        alignment: .trailing
+                    )
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 9)
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
@@ -532,27 +582,50 @@ public struct IntradayView: View {
         .accessibilityIdentifier("intraday_omc_pill_\(row.symbol)")
     }
 
+    private func omcShareMiniColumn(
+        dotColor: Color,
+        label: String,
+        pct: Double,
+        alignment: Alignment
+    ) -> some View {
+        HStack(spacing: 2.5) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 4, height: 4)
+            Text("\(label) \(String(format: "%.0f%%", pct))")
+                .font(OptionTypography.monoMicro)
+                .monospacedDigit()
+                .foregroundStyle(palette.inkSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+        .frame(maxWidth: .infinity, alignment: alignment)
+    }
+
     private var top15TimelineStripsBlock: some View {
         let selectedSlotIndex: Int? = viewModel.selectedIntradaySlot.flatMap { IntradayBucketMetric.allSlots.firstIndex(of: $0) }
+        let timeAnchors: [String] = isRegularWidth
+            ? ["09:30", "11:00", "12:30", "14:00", "15:30"]
+            : ["09:30", "12:30", "15:30"]
 
         return VStack(alignment: .leading, spacing: 6) {
-            // Column time ruler aligned above the 13 segments
+            // Column time ruler aligned above the 13 segments (size-class-aware single-line anchors)
             HStack(spacing: 8) {
                 Text(L10n.t("标的", "SYM", lang))
                     .font(OptionTypography.eyebrow)
                     .foregroundStyle(palette.inkMuted)
+                    .lineLimit(1)
                     .frame(width: 52, alignment: .leading)
 
                 HStack(spacing: 0) {
-                    Text("09:30")
-                    Spacer()
-                    Text("11:00")
-                    Spacer()
-                    Text("12:30")
-                    Spacer()
-                    Text("14:00")
-                    Spacer()
-                    Text("15:30")
+                    ForEach(Array(timeAnchors.enumerated()), id: \.offset) { idx, anchor in
+                        if idx > 0 {
+                            Spacer(minLength: 4)
+                        }
+                        Text(anchor)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
                 }
                 .font(OptionTypography.monoMicro)
                 .monospacedDigit()
@@ -561,6 +634,7 @@ public struct IntradayView: View {
                 Text(L10n.t("日内量", "VOL", lang))
                     .font(OptionTypography.eyebrow)
                     .foregroundStyle(palette.inkMuted)
+                    .lineLimit(1)
                     .frame(width: 78, alignment: .trailing)
             }
             .padding(.horizontal, 10)
@@ -759,8 +833,8 @@ public struct IntradayView: View {
 
             HairlineDivider()
 
-            // Pure Canvas Actual vs 20D Baseline Grouped Bar Chart
-            actualVsBaselineGroupedChart
+            // Pure Canvas Actual vs 20D Baseline Grouped Bar Chart / Cumulative Intraday Pace Curve
+            intradayVs20DChartSection
         }
         .editorialCard(accent: .terracotta, padding: 14)
         .accessibilityIdentifier("intraday_vs20d_card")
@@ -931,6 +1005,100 @@ public struct IntradayView: View {
         }
     }
 
+    private var intradayVs20DChartSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // Header + 2-Mode Toggle (Buckets vs Cumulative %)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 8) {
+                    intradayChartModeHeading
+                    Spacer(minLength: 6)
+                    intradayChartModeToggle
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    intradayChartModeHeading
+                    intradayChartModeToggle
+                }
+            }
+
+            if chartMode == .buckets {
+                actualVsBaselineGroupedChart
+            } else {
+                cumulativeIntradayCurveChart
+            }
+        }
+    }
+
+    private var intradayChartModeHeading: some View {
+        Text(
+            chartMode == .buckets
+                ? L10n.t("当日实际 vs 20日基准（13 时段）", "Actual vs 20D Baseline (13 Slots)", lang)
+                : L10n.t("日内累计成交曲线（% 进度）", "Cumulative Intraday Pace (%)", lang)
+        )
+        .font(OptionTypography.cardTitle)
+        .foregroundStyle(palette.inkPrimary)
+        .lineLimit(1)
+        .minimumScaleFactor(0.86)
+    }
+
+    private var intradayChartModeToggle: some View {
+        HStack(spacing: 4) {
+            ForEach(IntradayChartMode.allCases) { mode in
+                let isSelected = (chartMode == mode)
+                let label = mode == .buckets
+                    ? L10n.t("分桶对比", "Buckets", lang)
+                    : L10n.t("累计曲线", "Cumulative %", lang)
+                let iconName = mode == .buckets ? "chart.bar.xaxis" : "chart.xyaxis.line"
+                let accessID = mode == .buckets ? "intraday_chart_mode_buckets" : "intraday_chart_mode_cumulative"
+
+                Button {
+                    guard chartMode != mode else { return }
+                    HapticsManager.shared.playFilterToggle()
+                    let anim: Animation = reduceMotion ? .easeInOut(duration: 0.15) : OptionTheme.snappySpring
+                    withAnimation(anim) {
+                        chartMode = mode
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: iconName)
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(label)
+                            .font(OptionTypography.eyebrow)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .foregroundStyle(
+                        isSelected
+                            ? (palette.isDark ? palette.accentGoldInk : palette.heroInkText)
+                            : palette.inkSecondary
+                    )
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 34)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(
+                                isSelected
+                                    ? (palette.isDark ? palette.accentGold : palette.heroInkSurface)
+                                    : Color.clear
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+                .frame(minHeight: OptionTheme.minHitTarget)
+                .contentShape(Rectangle())
+                .accessibilityIdentifier(accessID)
+            }
+        }
+        .padding(.horizontal, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(palette.surfaceElevated)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(palette.hairlineStrong, lineWidth: 0.9)
+        )
+    }
+
     private var actualVsBaselineGroupedChart: some View {
         let localBuckets = buckets
         let localPalette = palette
@@ -943,16 +1111,14 @@ public struct IntradayView: View {
         ) * 1.12
 
         return VStack(alignment: .leading, spacing: 10) {
-            // Header + Legend
-            HStack(alignment: .center, spacing: 8) {
-                Text(L10n.t("当日实际 vs 20日基准（13 时段）", "Actual vs 20D Baseline (13 Slots)", lang))
-                    .font(OptionTypography.cardTitle)
-                    .foregroundStyle(palette.inkPrimary)
+            // Legend Row
+            HStack(alignment: .center, spacing: 10) {
+                chartLegendDot(color: palette.bullishTerracotta, label: L10n.t("实际", "Actual", lang))
+                chartLegendDot(color: palette.inkMuted.opacity(0.5), label: L10n.t("20日均", "20D Avg", lang))
                 Spacer(minLength: 4)
-                HStack(spacing: 10) {
-                    chartLegendDot(color: palette.bullishTerracotta, label: L10n.t("实际", "Actual", lang))
-                    chartLegendDot(color: palette.inkMuted.opacity(0.5), label: L10n.t("20日均", "20D Avg", lang))
-                }
+                Text(L10n.t("滑动查桶", "Drag to scrub", lang))
+                    .font(OptionTypography.micro)
+                    .foregroundStyle(palette.inkMuted)
             }
 
             // Live Touch Inspection Readout Strip
@@ -967,6 +1133,8 @@ public struct IntradayView: View {
                     .font(OptionTypography.monoTableBold)
                     .monospacedDigit()
                     .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
 
                     Text(
                         isZH
@@ -976,6 +1144,8 @@ public struct IntradayView: View {
                     .font(OptionTypography.monoMicro)
                     .monospacedDigit()
                     .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
 
                     Spacer(minLength: 2)
 
@@ -983,6 +1153,7 @@ public struct IntradayView: View {
                         .font(OptionTypography.monoTableBold)
                         .monospacedDigit()
                         .foregroundStyle(HeatColorScale.deltaVs20DAccent(deltaPct: inspected.deltaVs20DPct, palette: palette))
+                        .lineLimit(1)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
@@ -1103,6 +1274,304 @@ public struct IntradayView: View {
         }
     }
 
+    private var cumulativeIntradayCurveChart: some View {
+        let localPoints = cumulativePoints
+        let localPalette = palette
+        let activeSlot = activeCumulativePoint?.slot
+
+        return VStack(alignment: .leading, spacing: 10) {
+            // Legend Row
+            HStack(alignment: .center, spacing: 10) {
+                chartLegendLine(color: palette.bullishTerracotta, label: L10n.t("当日累计%", "Today %", lang), dashed: false)
+                chartLegendLine(color: palette.bearishCobalt, label: L10n.t("20日均%", "20D Avg %", lang), dashed: true)
+                Spacer(minLength: 4)
+                Text(L10n.t("滑动查进度", "Drag to scrub", lang))
+                    .font(OptionTypography.micro)
+                    .foregroundStyle(palette.inkMuted)
+            }
+
+            // Live Interactive Cumulative Pace Readout Strip
+            if let inspected = activeCumulativePoint {
+                let todayVal = OptionAnalyticsEngine.clamped(inspected.todayCumulativePct, min: 0.0, max: 100.0)
+                let avgVal = OptionAnalyticsEngine.clamped(inspected.avg20DCumulativePct, min: 0.0, max: 100.0)
+                let rawSpread = OptionAnalyticsEngine.finite(inspected.spreadPct)
+                let spread = abs(rawSpread) < 0.05 ? 0.0 : rawSpread
+                let isAhead = spread >= 0.0
+                let paceColor = isAhead ? palette.bullishTerracotta : palette.bearishCobalt
+                let paceWord = isAhead ? L10n.t("领先", "Ahead", lang) : L10n.t("滞后", "Behind", lang)
+
+                HStack(spacing: 8) {
+                    EditorialBadge(inspected.slot, tone: .gold, isMonospaced: true)
+
+                    Text(
+                        isZH
+                            ? "当日 \(String(format: "%.1f%%", todayVal))"
+                            : "Today \(String(format: "%.1f%%", todayVal))"
+                    )
+                    .font(OptionTypography.monoTableBold)
+                    .monospacedDigit()
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+
+                    Text(
+                        isZH
+                            ? "均值 \(String(format: "%.1f%%", avgVal))"
+                            : "20D \(String(format: "%.1f%%", avgVal))"
+                    )
+                    .font(OptionTypography.monoMicro)
+                    .monospacedDigit()
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+
+                    Spacer(minLength: 2)
+
+                    Text(String(format: "%@%.1fpt %@", spread >= 0 ? "+" : "", spread, paceWord))
+                        .font(OptionTypography.monoTableBold)
+                        .monospacedDigit()
+                        .foregroundStyle(paceColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(palette.surfaceElevated)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(palette.goldHairline, lineWidth: 1)
+                )
+                .accessibilityIdentifier("intraday_cumulative_readout")
+            }
+
+            // Pure SwiftUI Canvas Dual-Curve Cumulative Chart (Today solid vs 20D Avg dashed + shaded pace ribbon)
+            GeometryReader { geo in
+                let totalW = max(1.0, geo.size.width)
+                let padL: CGFloat = 34
+                let padR: CGFloat = 10
+                let plotW = max(1.0, totalW - padL - padR)
+
+                Canvas { context, size in
+                    Self.drawCumulativeIntradayCanvas(
+                        context: &context,
+                        size: size,
+                        points: localPoints,
+                        palette: localPalette,
+                        activeSlot: activeSlot
+                    )
+                }
+                .contentShape(Rectangle())
+                .gesture(
+                    SpatialTapGesture()
+                        .onEnded { value in
+                            scrubCumulativeSlot(atX: value.location.x, padL: padL, plotW: plotW, points: localPoints)
+                        }
+                )
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 6)
+                        .onChanged { value in
+                            if abs(value.translation.width) >= abs(value.translation.height) * 0.55 {
+                                scrubCumulativeSlot(atX: value.location.x, padL: padL, plotW: plotW, points: localPoints)
+                            }
+                        }
+                )
+            }
+            .frame(height: isRegularWidth ? 204 : 182)
+            .accessibilityIdentifier("intraday_cumulative_curve_canvas")
+        }
+    }
+
+    private nonisolated static func drawCumulativeIntradayCanvas(
+        context: inout GraphicsContext,
+        size: CGSize,
+        points: [CumulativeIntradayPoint],
+        palette: OptionPalette,
+        activeSlot: String?
+    ) {
+        guard size.width > 56, size.height > 44, points.isEmpty == false else { return }
+        let pLeft: CGFloat = 34
+        let pRight: CGFloat = 10
+        let pTop: CGFloat = 12
+        let pBottom: CGFloat = 22
+        let plotW = max(1.0, size.width - pLeft - pRight)
+        let plotH = max(1.0, size.height - pTop - pBottom)
+        let count = points.count
+
+        // 1. Horizontal Gridlines + Y-axis Percentage Labels (0%, 50%, 100%)
+        let yMarks: [(pct: Double, label: String?)] = [
+            (100.0, "100%"),
+            (75.0, nil),
+            (50.0, "50%"),
+            (25.0, nil),
+            (0.0, "0%")
+        ]
+        for mark in yMarks {
+            let normY = CGFloat(1.0 - mark.pct / 100.0)
+            let y = pTop + normY * plotH
+            var grid = Path()
+            grid.move(to: CGPoint(x: pLeft, y: y))
+            grid.addLine(to: CGPoint(x: pLeft + plotW, y: y))
+            context.stroke(grid, with: .color(palette.chartGridline), lineWidth: 1)
+
+            if let text = mark.label {
+                let resolved = context.resolve(
+                    Text(text)
+                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(palette.inkMuted)
+                )
+                context.draw(resolved, at: CGPoint(x: pLeft - 5, y: y), anchor: .trailing)
+            }
+        }
+
+        // 2. Coordinate Projections
+        var todayCoords: [CGPoint] = []
+        var avgCoords: [CGPoint] = []
+        todayCoords.reserveCapacity(count)
+        avgCoords.reserveCapacity(count)
+
+        for idx in 0..<count {
+            let fracX: CGFloat = count > 1 ? CGFloat(idx) / CGFloat(count - 1) : 0.5
+            let x = pLeft + fracX * plotW
+            let tPct = OptionAnalyticsEngine.clamped(points[idx].todayCumulativePct, min: 0.0, max: 100.0)
+            let aPct = OptionAnalyticsEngine.clamped(points[idx].avg20DCumulativePct, min: 0.0, max: 100.0)
+            let tY = pTop + CGFloat(1.0 - tPct / 100.0) * plotH
+            let aY = pTop + CGFloat(1.0 - aPct / 100.0) * plotH
+            todayCoords.append(CGPoint(x: x, y: tY))
+            avgCoords.append(CGPoint(x: x, y: aY))
+        }
+
+        // 3. Shaded Pace-Ahead (Terracotta) / Pace-Behind (Cobalt) Area Ribbon Between Curves
+        let aheadFill = palette.bullishTerracotta.opacity(palette.isDark ? 0.24 : 0.17)
+        let behindFill = palette.bearishCobalt.opacity(palette.isDark ? 0.24 : 0.17)
+
+        if count >= 2 {
+            for idx in 1..<count {
+                let t0 = todayCoords[idx - 1]
+                let t1 = todayCoords[idx]
+                let a0 = avgCoords[idx - 1]
+                let a1 = avgCoords[idx]
+                let d0 = OptionAnalyticsEngine.finite(points[idx - 1].spreadPct)
+                let d1 = OptionAnalyticsEngine.finite(points[idx].spreadPct)
+
+                let crosses = (d0 > 0.0 && d1 < 0.0) || (d0 < 0.0 && d1 > 0.0)
+                if crosses {
+                    let denom = max(1e-6, abs(d0) + abs(d1))
+                    let frac = CGFloat(abs(d0) / denom)
+                    let midX = t0.x + frac * (t1.x - t0.x)
+                    let midY = t0.y + frac * (t1.y - t0.y)
+                    let midPt = CGPoint(x: midX, y: midY)
+
+                    var leftTri = Path()
+                    leftTri.move(to: t0)
+                    leftTri.addLine(to: midPt)
+                    leftTri.addLine(to: a0)
+                    leftTri.closeSubpath()
+                    context.fill(leftTri, with: .color(d0 >= 0.0 ? aheadFill : behindFill))
+
+                    var rightTri = Path()
+                    rightTri.move(to: midPt)
+                    rightTri.addLine(to: t1)
+                    rightTri.addLine(to: a1)
+                    rightTri.closeSubpath()
+                    context.fill(rightTri, with: .color(d1 >= 0.0 ? aheadFill : behindFill))
+                } else {
+                    var quad = Path()
+                    quad.move(to: t0)
+                    quad.addLine(to: t1)
+                    quad.addLine(to: a1)
+                    quad.addLine(to: a0)
+                    quad.closeSubpath()
+                    let isAheadSeg = (d0 + d1) >= 0.0
+                    context.fill(quad, with: .color(isAheadSeg ? aheadFill : behindFill))
+                }
+            }
+        }
+
+        // 4. 20D Average Dashed Cobalt Curve
+        if avgCoords.count >= 2 {
+            var avgPath = Path()
+            avgPath.move(to: avgCoords[0])
+            for idx in 1..<avgCoords.count {
+                avgPath.addLine(to: avgCoords[idx])
+            }
+            context.stroke(
+                avgPath,
+                with: .color(palette.bearishCobalt.opacity(0.92)),
+                style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round, dash: [5, 3.5])
+            )
+        }
+
+        // 5. Today Cumulative Solid Gold-to-Terracotta Curve
+        if todayCoords.count >= 2 {
+            var todayPath = Path()
+            todayPath.move(to: todayCoords[0])
+            for idx in 1..<todayCoords.count {
+                todayPath.addLine(to: todayCoords[idx])
+            }
+            let startPt = CGPoint(x: pLeft, y: pTop + plotH)
+            let endPt = CGPoint(x: pLeft + plotW, y: pTop)
+            context.stroke(
+                todayPath,
+                with: .linearGradient(
+                    Gradient(colors: [palette.accentGold, palette.bullishTerracotta]),
+                    startPoint: startPt,
+                    endPoint: endPt
+                ),
+                style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round)
+            )
+        }
+
+        // 6. Active Slot Crosshair, Spread Connector & Dual Rings
+        if let activeSlot,
+           let activeIdx = points.firstIndex(where: { $0.slot == activeSlot }),
+           activeIdx < todayCoords.count,
+           activeIdx < avgCoords.count {
+            let tPt = todayCoords[activeIdx]
+            let aPt = avgCoords[activeIdx]
+            let spreadVal = OptionAnalyticsEngine.finite(points[activeIdx].spreadPct)
+            let gapColor = spreadVal >= 0.0 ? palette.bullishTerracotta : palette.bearishCobalt
+
+            var crosshair = Path()
+            crosshair.move(to: CGPoint(x: tPt.x, y: pTop))
+            crosshair.addLine(to: CGPoint(x: tPt.x, y: pTop + plotH))
+            context.stroke(
+                crosshair,
+                with: .color(palette.accentGold.opacity(0.75)),
+                style: StrokeStyle(lineWidth: 1.1, dash: [3, 2.5])
+            )
+
+            var connector = Path()
+            connector.move(to: aPt)
+            connector.addLine(to: tPt)
+            context.stroke(connector, with: .color(gapColor), lineWidth: 2.2)
+
+            let avgDot = CGRect(x: aPt.x - 4.0, y: aPt.y - 4.0, width: 8.0, height: 8.0)
+            context.fill(Path(ellipseIn: avgDot), with: .color(palette.card))
+            context.stroke(Path(ellipseIn: avgDot), with: .color(palette.bearishCobalt), lineWidth: 2.0)
+
+            let todayDot = CGRect(x: tPt.x - 4.5, y: tPt.y - 4.5, width: 9.0, height: 9.0)
+            context.fill(Path(ellipseIn: todayDot), with: .color(palette.card))
+            context.stroke(Path(ellipseIn: todayDot), with: .color(palette.bullishTerracotta), lineWidth: 2.3)
+        }
+
+        // 7. X-Axis Slot Labels (09:30, 11:00, 12:30, 14:00, 15:30)
+        for idx in 0..<count where idx == 0 || idx == 3 || idx == 6 || idx == 9 || idx == count - 1 {
+            let pt = points[idx]
+            let isSelected = (pt.slot == activeSlot)
+            let resolved = context.resolve(
+                Text(pt.slot)
+                    .font(.system(size: 10, weight: isSelected ? .bold : .medium, design: .monospaced))
+                    .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkMuted)
+            )
+            let rawX = todayCoords[idx].x
+            let clampedX = min(max(rawX, pLeft + 16), size.width - pRight - 16)
+            context.draw(resolved, at: CGPoint(x: clampedX, y: size.height - 9), anchor: .center)
+        }
+    }
+
     private func scrubBucket(
         atX x: CGFloat,
         padL: CGFloat,
@@ -1122,6 +1591,48 @@ public struct IntradayView: View {
         viewModel.selectedIntradaySlot = slot
     }
 
+    private func scrubCumulativeSlot(
+        atX x: CGFloat,
+        padL: CGFloat,
+        plotW: CGFloat,
+        points: [CumulativeIntradayPoint]
+    ) {
+        guard points.isEmpty == false, plotW > 0 else { return }
+        let localX = min(max(x - padL, 0.0), plotW)
+        let frac = Double(localX / plotW)
+        let denom = Double(max(1, points.count - 1))
+        let idx = min(max(Int((frac * denom).rounded()), 0), points.count - 1)
+        let slot = points[idx].slot
+        if lastScrubbedSlot != slot {
+            lastScrubbedSlot = slot
+            HapticsManager.shared.playChartScrubTick()
+        }
+        viewModel.selectedIntradaySlot = slot
+    }
+
+    private func chartLegendLine(color: Color, label: String, dashed: Bool) -> some View {
+        HStack(spacing: 4) {
+            if dashed {
+                HStack(spacing: 2) {
+                    RoundedRectangle(cornerRadius: 1, style: .continuous)
+                        .fill(color)
+                        .frame(width: 5, height: 2)
+                    RoundedRectangle(cornerRadius: 1, style: .continuous)
+                        .fill(color)
+                        .frame(width: 5, height: 2)
+                }
+            } else {
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(color)
+                    .frame(width: 12, height: 2.5)
+            }
+            Text(label)
+                .font(OptionTypography.micro)
+                .foregroundStyle(palette.inkSecondary)
+                .lineLimit(1)
+        }
+    }
+
     private func chartLegendDot(color: Color, label: String) -> some View {
         HStack(spacing: 4) {
             RoundedRectangle(cornerRadius: 2, style: .continuous)
@@ -1130,6 +1641,7 @@ public struct IntradayView: View {
             Text(label)
                 .font(OptionTypography.micro)
                 .foregroundStyle(palette.inkSecondary)
+                .lineLimit(1)
         }
     }
 

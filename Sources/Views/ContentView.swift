@@ -69,25 +69,51 @@ public struct ContentView: View {
         }
     }
 
-    // MARK: - Editorial Dark-Ink Masthead
+    // MARK: - Editorial Dark-Ink Masthead (Strictly Below Safe Area for 15:1 Status Bar Contrast)
 
     private var editorialMasthead: some View {
-        VStack(spacing: 0) {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let outerInset: CGFloat = isRegularWidth
+            ? OptionTheme.horizontalPadding
+            : OptionTheme.compactHorizontalPadding
+
+        return VStack(spacing: 0) {
             if isRegularWidth {
                 regularMastheadContent
             } else {
                 compactMastheadContent
             }
-
-            Rectangle()
-                .fill(palette.isDark ? palette.accentGold.opacity(0.28) : Color(hex: 0xD8A84E, alpha: 0.24))
-                .frame(height: 1)
-                .frame(maxWidth: .infinity)
         }
         .background(
-            palette.mastheadBackground
-                .ignoresSafeArea(edges: .top)
+            ZStack(alignment: .bottom) {
+                palette.mastheadBackground
+                Rectangle()
+                    .fill(
+                        palette.isDark
+                            ? palette.accentGold.opacity(0.32)
+                            : Color(hex: 0xD8A84E, alpha: 0.30)
+                    )
+                    .frame(height: 1.5)
+            }
+            .clipShape(shape)
         )
+        .overlay(
+            shape.strokeBorder(
+                palette.isDark
+                    ? Color(hex: 0xD8A84E, alpha: 0.28)
+                    : Color(hex: 0xD8A84E, alpha: 0.34),
+                lineWidth: 1
+            )
+        )
+        .shadow(
+            color: palette.isDark ? Color.black.opacity(0.28) : Color(hex: 0x131820, alpha: 0.14),
+            radius: 10,
+            x: 0,
+            y: 4
+        )
+        .padding(.horizontal, outerInset)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
     }
 
     private var regularMastheadContent: some View {
@@ -112,7 +138,9 @@ public struct ContentView: View {
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 8)
+                .contentShape(Rectangle())
                 .frame(minHeight: OptionTheme.minHitTarget)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("masthead_date_btn")
@@ -154,21 +182,24 @@ public struct ContentView: View {
 
                 exportPrimaryButton(compact: false)
             }
+            .layoutPriority(1)
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 16)
         .padding(.vertical, 10)
     }
 
     private var compactMastheadContent: some View {
-        VStack(spacing: 6) {
-            HStack(alignment: .center, spacing: 8) {
-                brandIdentityBlock(sealSize: 30, titleSize: 15.5)
+        VStack(spacing: 4) {
+            HStack(alignment: .center, spacing: 6) {
+                brandIdentityBlock(sealSize: 30, titleSize: 15.0)
 
                 Spacer(minLength: 4)
 
-                liveStatusPill
-
-                exportPrimaryButton(compact: true)
+                HStack(spacing: 6) {
+                    liveStatusPill
+                    exportPrimaryButton(compact: true)
+                }
+                .layoutPriority(1)
             }
 
             HStack(alignment: .center, spacing: 6) {
@@ -186,7 +217,11 @@ public struct ContentView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.84)
                     }
+                    .padding(.vertical, 6)
+                    .padding(.trailing, 8)
+                    .contentShape(Rectangle())
                     .frame(minHeight: OptionTheme.minHitTarget)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("masthead_date_btn")
@@ -229,7 +264,7 @@ public struct ContentView: View {
                 }
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 12)
         .padding(.top, 8)
         .padding(.bottom, 6)
     }
@@ -238,26 +273,43 @@ public struct ContentView: View {
         Button {
             viewModel.selectLens(.overview)
         } label: {
-            HStack(spacing: 9) {
+            HStack(spacing: 8) {
                 KZGMonogramSeal(style: .masthead, size: sealSize)
 
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text(L10n.BrandText.mastheadTitle)
                         .font(.system(size: titleSize, weight: .bold, design: .serif))
-                        .tracking(0.5)
+                        .tracking(0.45)
                         .foregroundStyle(palette.mastheadForeground)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.82)
+                        .minimumScaleFactor(0.80)
 
-                    Text(L10n.BrandText.mastheadSubtitle)
-                        .font(.system(size: 9.5, weight: .semibold, design: .default))
-                        .tracking(0.8)
-                        .foregroundStyle(Color(hex: 0xD8A84E))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                    ViewThatFits(in: .horizontal) {
+                        Text(L10n.BrandText.mastheadSubtitle)
+                            .font(.system(size: 9.0, weight: .semibold, design: .default))
+                            .tracking(0.55)
+                            .foregroundStyle(Color(hex: 0xD8A84E))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+
+                        Text("MINUTE OPTION REPORT")
+                            .font(.system(size: 9.2, weight: .semibold, design: .default))
+                            .tracking(0.60)
+                            .foregroundStyle(Color(hex: 0xD8A84E))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+
+                        Text("MINUTE OPTION REPORT")
+                            .font(.system(size: 9.0, weight: .semibold, design: .default))
+                            .tracking(0.40)
+                            .foregroundStyle(Color(hex: 0xD8A84E))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                    }
                 }
             }
             .frame(minHeight: OptionTheme.minHitTarget)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("masthead_brand_btn")
@@ -297,8 +349,9 @@ public struct ContentView: View {
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(palette.mastheadForeground)
                     .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 8.5)
             .padding(.vertical, 6)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -314,6 +367,7 @@ public struct ContentView: View {
                     )
             )
             .frame(minHeight: OptionTheme.minHitTarget)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("masthead_live_status_btn")
@@ -331,15 +385,17 @@ public struct ContentView: View {
                 Text(compact ? L10n.t("导出", "PNG", language) : L10n.OverviewText.exportPNG(language))
                     .font(.system(size: 11.5, weight: .bold, design: .default))
                     .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .foregroundStyle(Color(hex: 0x131820))
-            .padding(.horizontal, compact ? 9 : 11)
+            .padding(.horizontal, compact ? 8.5 : 11)
             .padding(.vertical, 6.5)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(Color(hex: fillHex))
             )
             .frame(minHeight: OptionTheme.minHitTarget)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("masthead_export_btn")
@@ -367,6 +423,7 @@ public struct ContentView: View {
                             : .system(size: 11.5, weight: .semibold, design: .default)
                     )
                     .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .foregroundStyle(palette.mastheadForeground)
             .padding(.horizontal, compact ? 8 : 10)
@@ -380,6 +437,7 @@ public struct ContentView: View {
                     .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
             )
             .frame(minHeight: OptionTheme.minHitTarget)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(identifier)
@@ -405,6 +463,7 @@ public struct ContentView: View {
                         .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
                 )
                 .frame(minWidth: OptionTheme.minHitTarget, minHeight: OptionTheme.minHitTarget)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(accessibilityLabel)
@@ -415,6 +474,8 @@ public struct ContentView: View {
 
     private var lensNavigationBar: some View {
         VStack(spacing: 0) {
+            HairlineDivider(axis: .horizontal)
+
             HStack(spacing: 0) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {

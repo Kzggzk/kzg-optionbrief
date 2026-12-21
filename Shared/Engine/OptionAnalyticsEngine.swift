@@ -486,6 +486,137 @@ public struct PayoffCurveResult: Codable, Hashable, Sendable {
     }
 }
 
+public struct FlowIntelligenceSummary: Codable, Hashable, Sendable {
+    public let totalNotionalMillions: Double
+    public let netBullBearMillions: Double
+    public let sweepSharePct: Double
+    public let averageTicketMillions: Double
+    public let institutionalBlockCount: Int
+    public let aggressiveSweepCount: Int
+    public let leapPositioningCount: Int
+    public let zeroDTEScalpCount: Int
+
+    public init(
+        totalNotionalMillions: Double,
+        netBullBearMillions: Double,
+        sweepSharePct: Double,
+        averageTicketMillions: Double,
+        institutionalBlockCount: Int,
+        aggressiveSweepCount: Int,
+        leapPositioningCount: Int,
+        zeroDTEScalpCount: Int
+    ) {
+        self.totalNotionalMillions = totalNotionalMillions
+        self.netBullBearMillions = netBullBearMillions
+        self.sweepSharePct = sweepSharePct
+        self.averageTicketMillions = averageTicketMillions
+        self.institutionalBlockCount = institutionalBlockCount
+        self.aggressiveSweepCount = aggressiveSweepCount
+        self.leapPositioningCount = leapPositioningCount
+        self.zeroDTEScalpCount = zeroDTEScalpCount
+    }
+}
+
+public struct RotationTrailPoint: Codable, Hashable, Sendable {
+    public let volDeltaPct: Double
+    public let premDeltaPct: Double
+
+    public init(volDeltaPct: Double, premDeltaPct: Double) {
+        self.volDeltaPct = volDeltaPct
+        self.premDeltaPct = premDeltaPct
+    }
+}
+
+public struct RotationVelocityTrail: Codable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let symbol: String
+    public let lane: OptionAssetLane
+    public let points: [RotationTrailPoint]
+    public let velocityMagnitude: Double
+
+    public init(
+        id: String,
+        symbol: String,
+        lane: OptionAssetLane,
+        points: [RotationTrailPoint],
+        velocityMagnitude: Double
+    ) {
+        self.id = id
+        self.symbol = symbol
+        self.lane = lane
+        self.points = points
+        self.velocityMagnitude = velocityMagnitude
+    }
+}
+
+public struct LaneCentroid: Codable, Hashable, Identifiable, Sendable {
+    public var id: String { lane.rawValue }
+    public let lane: OptionAssetLane
+    public let avgVolDeltaPct: Double
+    public let avgPremDeltaPct: Double
+    public let count: Int
+
+    public init(
+        lane: OptionAssetLane,
+        avgVolDeltaPct: Double,
+        avgPremDeltaPct: Double,
+        count: Int
+    ) {
+        self.lane = lane
+        self.avgVolDeltaPct = avgVolDeltaPct
+        self.avgPremDeltaPct = avgPremDeltaPct
+        self.count = count
+    }
+}
+
+public struct PeerRelativeSummary: Codable, Hashable, Sendable {
+    public let lane: OptionAssetLane
+    public let laneRank: Int
+    public let laneCount: Int
+    public let volumePercentile: Double
+    public let cpPercentile: Double
+    public let leapPercentile: Double
+    public let lotSizePercentile: Double
+
+    public init(
+        lane: OptionAssetLane,
+        laneRank: Int,
+        laneCount: Int,
+        volumePercentile: Double,
+        cpPercentile: Double,
+        leapPercentile: Double,
+        lotSizePercentile: Double
+    ) {
+        self.lane = lane
+        self.laneRank = laneRank
+        self.laneCount = laneCount
+        self.volumePercentile = volumePercentile
+        self.cpPercentile = cpPercentile
+        self.leapPercentile = leapPercentile
+        self.lotSizePercentile = lotSizePercentile
+    }
+}
+
+public struct CumulativeIntradayPoint: Codable, Hashable, Identifiable, Sendable {
+    public var id: String { slot }
+    public let slot: String
+    public let todayCumulativePct: Double
+    public let avg20DCumulativePct: Double
+    public let spreadPct: Double
+
+    public init(
+        slot: String,
+        todayCumulativePct: Double,
+        avg20DCumulativePct: Double,
+        spreadPct: Double
+    ) {
+        self.slot = slot
+        self.todayCumulativePct = todayCumulativePct
+        self.avg20DCumulativePct = avg20DCumulativePct
+        self.spreadPct = spreadPct
+    }
+}
+
 // MARK: - Option Analytics Engine
 
 public enum OptionAnalyticsEngine: Sendable {
@@ -982,6 +1113,275 @@ public enum OptionAnalyticsEngine: Sendable {
             warmingRanked: warmingRanked,
             coolingRanked: coolingRanked
         )
+    }
+
+    // MARK: - Wave A Quantitative Analytics (Flow Intelligence, Trails, Centroids, Peer Rank, Cumulative Intraday)
+
+    public static func flowIntelligenceSummary(entries: [OptionFlowEntry]) -> FlowIntelligenceSummary {
+        guard entries.isEmpty == false else {
+            return FlowIntelligenceSummary(
+                totalNotionalMillions: 0.0,
+                netBullBearMillions: 0.0,
+                sweepSharePct: 0.0,
+                averageTicketMillions: 0.0,
+                institutionalBlockCount: 0,
+                aggressiveSweepCount: 0,
+                leapPositioningCount: 0,
+                zeroDTEScalpCount: 0
+            )
+        }
+
+        var totalNotional = 0.0
+        var netBullBear = 0.0
+        var sweepNotional = 0.0
+        var blockCount = 0
+        var sweepCount = 0
+        var leapCount = 0
+        var zeroDTECount = 0
+
+        for entry in entries {
+            let prem = max(0.0, finite(entry.premiumMillions))
+            totalNotional += prem
+            netBullBear += entry.isBullish ? prem : -prem
+
+            if prem >= 250.0 {
+                blockCount += 1
+            }
+            if entry.orderType == .sweep {
+                sweepCount += 1
+                sweepNotional += prem
+            }
+            if entry.expiryBucket == .leap {
+                leapCount += 1
+            }
+            if entry.expiryBucket == .dte0 {
+                zeroDTECount += 1
+            }
+        }
+
+        let safeTotal = max(0.0, finite(totalNotional))
+        let sweepShare = safeTotal > 1e-6
+            ? clamped((sweepNotional / safeTotal) * 100.0, min: 0.0, max: 100.0)
+            : 0.0
+        let avgTicket = finite(safeTotal / Double(entries.count))
+
+        return FlowIntelligenceSummary(
+            totalNotionalMillions: safeTotal,
+            netBullBearMillions: finite(netBullBear),
+            sweepSharePct: sweepShare,
+            averageTicketMillions: max(0.0, avgTicket),
+            institutionalBlockCount: blockCount,
+            aggressiveSweepCount: sweepCount,
+            leapPositioningCount: leapCount,
+            zeroDTEScalpCount: zeroDTECount
+        )
+    }
+
+    public static func rotationVelocityTrails(rows: [DailyOptionTickerRow]) -> [RotationVelocityTrail] {
+        guard rows.isEmpty == false else { return [] }
+
+        var trails: [RotationVelocityTrail] = []
+        trails.reserveCapacity(rows.count)
+
+        for row in rows {
+            let curVol = clamped(row.volDelta20DPct, min: -99.0, max: 2000.0)
+            let curPrem = clamped(row.premDelta20DPct, min: -99.0, max: 5000.0)
+            let validSpark = row.sparkline60D.filter { $0.isFinite && $0 > 0.0 }
+
+            let vol0: Double
+            let prem0: Double
+            let vol1: Double
+            let prem1: Double
+
+            if validSpark.count >= 3 {
+                let n = validSpark.count
+                let vCurr = validSpark[n - 1]
+                let v1 = validSpark[n - 2]
+                let v0 = validSpark[n - 3]
+
+                let denom = max(0.05, 1.0 + (curVol / 100.0))
+                let impliedBase20 = max(1e-4, finite(vCurr / denom, fallback: vCurr))
+                let rawVol0 = clamped(((v0 - impliedBase20) / impliedBase20) * 100.0, min: -95.0, max: 2000.0)
+                let rawVol1 = clamped(((v1 - impliedBase20) / impliedBase20) * 100.0, min: -95.0, max: 2000.0)
+
+                vol0 = clamped(rawVol0 * 0.85 + curVol * 0.15, min: -99.0, max: 2000.0)
+                vol1 = clamped(rawVol1 * 0.65 + curVol * 0.35, min: -99.0, max: 2000.0)
+
+                let premSpread = finite(curPrem - curVol)
+                prem0 = clamped(vol0 + premSpread * 0.35, min: -99.0, max: 5000.0)
+                prem1 = clamped(vol1 + premSpread * 0.68, min: -99.0, max: 5000.0)
+            } else {
+                vol0 = clamped(curVol * 0.40, min: -99.0, max: 2000.0)
+                prem0 = clamped(curPrem * 0.35, min: -99.0, max: 5000.0)
+                vol1 = clamped(curVol * 0.72, min: -99.0, max: 2000.0)
+                prem1 = clamped(curPrem * 0.68, min: -99.0, max: 5000.0)
+            }
+
+            let p0 = RotationTrailPoint(volDeltaPct: vol0, premDeltaPct: prem0)
+            let p1 = RotationTrailPoint(volDeltaPct: vol1, premDeltaPct: prem1)
+            let p2 = RotationTrailPoint(volDeltaPct: curVol, premDeltaPct: curPrem)
+
+            let seg1 = finite(hypot(p1.volDeltaPct - p0.volDeltaPct, p1.premDeltaPct - p0.premDeltaPct))
+            let seg2 = finite(hypot(p2.volDeltaPct - p1.volDeltaPct, p2.premDeltaPct - p1.premDeltaPct))
+            let velocity = max(0.0, finite(seg1 + seg2))
+
+            trails.append(
+                RotationVelocityTrail(
+                    id: row.symbol,
+                    symbol: row.symbol,
+                    lane: row.lane,
+                    points: [p0, p1, p2],
+                    velocityMagnitude: velocity
+                )
+            )
+        }
+
+        return trails.sorted { lhs, rhs in
+            if lhs.velocityMagnitude != rhs.velocityMagnitude {
+                return lhs.velocityMagnitude > rhs.velocityMagnitude
+            }
+            return lhs.symbol < rhs.symbol
+        }
+    }
+
+    public static func laneCentroids(rows: [DailyOptionTickerRow]) -> [LaneCentroid] {
+        guard rows.isEmpty == false else { return [] }
+
+        var centroids: [LaneCentroid] = []
+        centroids.reserveCapacity(OptionAssetLane.allCases.count)
+
+        for lane in OptionAssetLane.allCases {
+            let laneRows = rows.filter { $0.lane == lane }
+            guard laneRows.isEmpty == false else { continue }
+
+            var weightSum = 0.0
+            var weightedVolSum = 0.0
+            var weightedPremSum = 0.0
+
+            for row in laneRows {
+                let w = max(0.0, finite(row.volumeTenK))
+                let v = finite(row.volDelta20DPct)
+                let p = finite(row.premDelta20DPct)
+                weightSum += w
+                weightedVolSum += w * v
+                weightedPremSum += w * p
+            }
+
+            let avgVol: Double
+            let avgPrem: Double
+            if weightSum > 1e-6 {
+                avgVol = finite(weightedVolSum / weightSum)
+                avgPrem = finite(weightedPremSum / weightSum)
+            } else {
+                avgVol = mean(laneRows.map { finite($0.volDelta20DPct) })
+                avgPrem = mean(laneRows.map { finite($0.premDelta20DPct) })
+            }
+
+            centroids.append(
+                LaneCentroid(
+                    lane: lane,
+                    avgVolDeltaPct: avgVol,
+                    avgPremDeltaPct: avgPrem,
+                    count: laneRows.count
+                )
+            )
+        }
+
+        return centroids
+    }
+
+    public static func peerRelativeRank(
+        for row: DailyOptionTickerRow,
+        in rows: [DailyOptionTickerRow]
+    ) -> PeerRelativeSummary {
+        var peers = rows.filter { $0.lane == row.lane }
+        if peers.contains(where: { $0.symbol.caseInsensitiveCompare(row.symbol) == .orderedSame }) == false {
+            peers.append(row)
+        }
+
+        let count = max(1, peers.count)
+
+        func percentileRank(target: Double, values: [Double]) -> Double {
+            let safeTarget = finite(target)
+            let strictlyHigher = values.reduce(0) { acc, item in
+                acc + (finite(item) > safeTarget + 1e-9 ? 1 : 0)
+            }
+            return clamped((Double(count - strictlyHigher) / Double(count)) * 100.0, min: 0.0, max: 100.0)
+        }
+
+        let targetVol = finite(row.volumeTenK)
+        let strictlyHigherVol = peers.reduce(0) { acc, peer in
+            acc + (finite(peer.volumeTenK) > targetVol + 1e-9 ? 1 : 0)
+        }
+        let laneRank = Swift.min(Swift.max(strictlyHigherVol + 1, 1), count)
+
+        return PeerRelativeSummary(
+            lane: row.lane,
+            laneRank: laneRank,
+            laneCount: count,
+            volumePercentile: percentileRank(target: row.volumeTenK, values: peers.map(\.volumeTenK)),
+            cpPercentile: percentileRank(target: row.cpRatio, values: peers.map(\.cpRatio)),
+            leapPercentile: percentileRank(target: row.leapCPRatio, values: peers.map(\.leapCPRatio)),
+            lotSizePercentile: percentileRank(target: Double(row.avgLotSize), values: peers.map { Double($0.avgLotSize) })
+        )
+    }
+
+    public static func cumulativeIntradayProfile(
+        buckets: [IntradayBucketMetric]
+    ) -> [CumulativeIntradayPoint] {
+        guard buckets.isEmpty == false else { return [] }
+
+        let todayVols = buckets.map { max(0.0, finite($0.volumeTenK)) }
+        let avg20Vols = buckets.map { max(0.0, finite($0.avg20DVolumeTenK)) }
+        let todayTotal = todayVols.reduce(0.0, +)
+        let avg20Total = avg20Vols.reduce(0.0, +)
+
+        var points: [CumulativeIntradayPoint] = []
+        points.reserveCapacity(buckets.count)
+
+        var runningToday = 0.0
+        var runningAvg20 = 0.0
+        var prevTodayPct = 0.0
+        var prevAvg20Pct = 0.0
+
+        for (idx, bucket) in buckets.enumerated() {
+            runningToday += todayVols[idx]
+            runningAvg20 += avg20Vols[idx]
+
+            let isLast = (idx == buckets.count - 1)
+            let todayPct: Double
+            if todayTotal > 1e-6 {
+                todayPct = isLast
+                    ? 100.0
+                    : clamped((runningToday / todayTotal) * 100.0, min: prevTodayPct, max: 100.0)
+            } else {
+                todayPct = 0.0
+            }
+
+            let avg20Pct: Double
+            if avg20Total > 1e-6 {
+                avg20Pct = isLast
+                    ? 100.0
+                    : clamped((runningAvg20 / avg20Total) * 100.0, min: prevAvg20Pct, max: 100.0)
+            } else {
+                avg20Pct = 0.0
+            }
+
+            let spread = finite(todayPct - avg20Pct)
+            prevTodayPct = todayPct
+            prevAvg20Pct = avg20Pct
+
+            points.append(
+                CumulativeIntradayPoint(
+                    slot: bucket.slot,
+                    todayCumulativePct: todayPct,
+                    avg20DCumulativePct: avg20Pct,
+                    spreadPct: spread
+                )
+            )
+        }
+
+        return points
     }
 
     // MARK: - Flow Filtering & Row Sorting

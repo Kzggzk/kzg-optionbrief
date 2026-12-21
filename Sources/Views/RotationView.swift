@@ -15,6 +15,9 @@ public struct RotationView: View {
     @State private var activeDrillStep: Int = 1
     @State private var showAllWarming: Bool = false
     @State private var showAllCooling: Bool = false
+    @State private var showVelocityTrails: Bool = true
+    @State private var showLaneCentroids: Bool = true
+    @State private var isCoreZoomed: Bool = false
 
     public init(viewModel: OptionBriefViewModel) {
         self.viewModel = viewModel
@@ -42,6 +45,27 @@ public struct RotationView: View {
 
     private var scatterRows: [DailyOptionTickerRow] {
         viewModel.filteredRotationRows
+    }
+
+    private var topVelocityTrails: [RotationVelocityTrail] {
+        let allTrails = OptionAnalyticsEngine.rotationVelocityTrails(rows: scatterRows)
+        let sorted = allTrails.sorted { lhs, rhs in
+            let lv = OptionAnalyticsEngine.finite(lhs.velocityMagnitude)
+            let rv = OptionAnalyticsEngine.finite(rhs.velocityMagnitude)
+            if lv != rv { return lv > rv }
+            return lhs.symbol < rhs.symbol
+        }
+        var selected = Array(sorted.prefix(12))
+        if let sym = selectedScatterSymbol,
+           selected.contains(where: { $0.symbol.caseInsensitiveCompare(sym) == .orderedSame }) == false,
+           let match = sorted.first(where: { $0.symbol.caseInsensitiveCompare(sym) == .orderedSame }) {
+            selected.append(match)
+        }
+        return selected
+    }
+
+    private var scatterLaneCentroids: [LaneCentroid] {
+        OptionAnalyticsEngine.laneCentroids(rows: scatterRows)
     }
 
     private var activeCalloutRow: DailyOptionTickerRow? {
@@ -474,7 +498,7 @@ public struct RotationView: View {
                 )
             }
 
-            // Interactive Symlog Collision-Repelled Canvas Scatter Plot
+            // Interactive Symlog Collision-Repelled Canvas Scatter Plot (v1.03 Trails, Centroids & Zoom)
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Text(L10n.t("量能 × 权利金 20D 轮动散点图", "Volume × Premium 20D Rotation Scatter", lang))
@@ -486,8 +510,59 @@ public struct RotationView: View {
                         .foregroundStyle(palette.inkMuted)
                 }
 
+                // 3 Sleek Scatter Chart Control Toggles: Trails · Centroids · Zoom 1× / 2×
+                HStack(spacing: 6) {
+                    scatterControlToggleButton(
+                        title: L10n.t("速度轨迹", "Trails", lang),
+                        systemImage: "arrow.up.right.circle.fill",
+                        isActive: showVelocityTrails,
+                        isStrongHighlight: false,
+                        id: "rotation_trails_toggle"
+                    ) {
+                        HapticsManager.shared.playFilterToggle()
+                        withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : OptionTheme.snappySpring) {
+                            showVelocityTrails.toggle()
+                        }
+                    }
+
+                    scatterControlToggleButton(
+                        title: L10n.t("通道质心", "Centroids", lang),
+                        systemImage: "diamond.fill",
+                        isActive: showLaneCentroids,
+                        isStrongHighlight: false,
+                        id: "rotation_centroids_toggle"
+                    ) {
+                        HapticsManager.shared.playFilterToggle()
+                        withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : OptionTheme.snappySpring) {
+                            showLaneCentroids.toggle()
+                        }
+                    }
+
+                    scatterControlToggleButton(
+                        title: isCoreZoomed
+                            ? L10n.t("缩放 2×", "Zoom 2×", lang)
+                            : L10n.t("缩放 1×", "Zoom 1×", lang),
+                        systemImage: isCoreZoomed ? "minus.magnifyingglass" : "plus.magnifyingglass",
+                        isActive: isCoreZoomed,
+                        isStrongHighlight: true,
+                        id: "rotation_zoom_toggle"
+                    ) {
+                        HapticsManager.shared.playFilterToggle()
+                        withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : OptionTheme.editorialSpring) {
+                            isCoreZoomed.toggle()
+                        }
+                    }
+
+                    Spacer(minLength: 0)
+                }
+
                 RotationScatterCanvas(
                     rows: scatterRows,
+                    trails: showVelocityTrails ? topVelocityTrails : [],
+                    centroids: showLaneCentroids ? scatterLaneCentroids : [],
+                    showTrails: showVelocityTrails,
+                    showCentroids: showLaneCentroids,
+                    isCoreZoomed: isCoreZoomed,
                     focusedSymbol: viewModel.focusedSymbol,
                     selectedSymbol: selectedScatterSymbol,
                     palette: palette,
@@ -504,7 +579,7 @@ public struct RotationView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(palette.hairlineStrong, lineWidth: 1)
+                        .strokeBorder(isCoreZoomed ? palette.accentGold : palette.hairlineStrong, lineWidth: isCoreZoomed ? 1.25 : 1)
                 )
                 .accessibilityIdentifier("rotation_scatter_canvas")
 
@@ -513,12 +588,22 @@ public struct RotationView: View {
                         .transition(.opacity)
                 }
 
-                HStack(spacing: 12) {
-                    Text(L10n.t("X 轴：成交量较 20D (对数压缩)", "X: Vol Δ vs 20D (symlog)", lang))
-                    Text("·")
-                    Text(L10n.t("Y 轴：权利金较 20D", "Y: Prem Δ vs 20D", lang))
-                    Spacer()
-                    Text(L10n.t("气泡大小：权利金", "Size: Notional", lang))
+                HStack(spacing: 8) {
+                    Text(
+                        isCoreZoomed
+                            ? L10n.t("核心区 ±60% 聚焦 · X量能 / Y权利金", "Core ±60% Zoom · X Vol Δ / Y Prem Δ", lang)
+                            : L10n.t("X:量能20D · Y:权利金20D (对数)", "X: Vol Δ · Y: Prem Δ (symlog)", lang)
+                    )
+                    if showVelocityTrails {
+                        Text("· ↗3D")
+                            .foregroundStyle(palette.bullishTerracotta)
+                    }
+                    if showLaneCentroids {
+                        Text(L10n.t("· ◆质心", "· ◆Centroid", lang))
+                            .foregroundStyle(palette.isDark ? palette.accentGold : palette.accentGoldSoft)
+                    }
+                    Spacer(minLength: 4)
+                    Text(L10n.t("气泡:权利金", "Size: Notional", lang))
                 }
                 .font(OptionTypography.monoMicro)
                 .foregroundStyle(palette.inkMuted)
@@ -527,6 +612,62 @@ public struct RotationView: View {
             }
         }
         .editorialCard(accent: .gold, padding: 14)
+    }
+
+    private func scatterControlToggleButton(
+        title: String,
+        systemImage: String,
+        isActive: Bool,
+        isStrongHighlight: Bool,
+        id: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        let fgColor: Color
+        let iconColor: Color
+        let bgColor: Color
+        let borderColor: Color
+
+        if isActive && isStrongHighlight {
+            fgColor = palette.accentGoldInk
+            iconColor = palette.accentGoldInk
+            bgColor = palette.accentGold
+            borderColor = palette.accentGold
+        } else if isActive {
+            fgColor = palette.inkPrimary
+            iconColor = palette.isDark ? palette.accentGold : palette.accentGoldSoft
+            bgColor = palette.accentGold.opacity(palette.isDark ? 0.20 : 0.14)
+            borderColor = palette.accentGold
+        } else {
+            fgColor = palette.inkMuted
+            iconColor = palette.inkMuted
+            bgColor = palette.surfaceElevated
+            borderColor = palette.hairline
+        }
+
+        return Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(iconColor)
+                Text(title)
+                    .font(OptionTypography.eyebrow)
+                    .foregroundStyle(fgColor)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 34)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(bgColor)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(borderColor, lineWidth: isActive ? 1.1 : 1.0)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
     }
 
     private func quadrantCard(
@@ -1396,10 +1537,15 @@ private struct RotationSparklineCanvas: View {
     }
 }
 
-// MARK: - Collision-Repelled Symlog Rotation Scatter Canvas
+// MARK: - Collision-Repelled Symlog Rotation Scatter Canvas (v1.03 Trails, Centroids & Zoom)
 
 private struct RotationScatterCanvas: View {
     let rows: [DailyOptionTickerRow]
+    let trails: [RotationVelocityTrail]
+    let centroids: [LaneCentroid]
+    let showTrails: Bool
+    let showCentroids: Bool
+    let isCoreZoomed: Bool
     let focusedSymbol: String
     let selectedSymbol: String?
     let palette: OptionPalette
@@ -1411,8 +1557,38 @@ private struct RotationScatterCanvas: View {
         let center: CGPoint
         let radius: CGFloat
         let color: Color
+        let isInPlotBounds: Bool
+        let showLabel: Bool
         var labelCenter: CGPoint
         let labelSize: CGSize
+    }
+
+    private struct PlottedTrail: Sendable {
+        let symbol: String
+        let points: [CGPoint]
+        let bubbleRadius: CGFloat
+        let color: Color
+        let isHighlighted: Bool
+    }
+
+    private struct PlottedCentroid: Sendable {
+        let lane: OptionAssetLane
+        let count: Int
+        let center: CGPoint
+        let fillColor: Color
+        let borderColor: Color
+        let tagText: String
+        var labelCenter: CGPoint
+        let labelSize: CGSize
+    }
+
+    private struct ScatterLayout: Sendable {
+        let points: [PlottedPoint]
+        let trails: [PlottedTrail]
+        let centroids: [PlottedCentroid]
+        let zeroPoint: CGPoint
+        let zoomGridX: [CGFloat]
+        let zoomGridY: [CGFloat]
     }
 
     var body: some View {
@@ -1420,10 +1596,16 @@ private struct RotationScatterCanvas: View {
             let size = proxy.size
             let layout = computeLayout(in: size)
             let localPoints = layout.points
+            let localTrails = layout.trails
+            let localCentroids = layout.centroids
             let localZero = layout.zeroPoint
+            let localGridX = layout.zoomGridX
+            let localGridY = layout.zoomGridY
+            let localShowTrails = showTrails
+            let localShowCentroids = showCentroids
+            let localIsZoomed = isCoreZoomed
             let localPalette = palette
             let localLanguage = language
-            let localRows = rows
             let localFocused = focusedSymbol
             let localSelected = selectedSymbol
 
@@ -1432,13 +1614,36 @@ private struct RotationScatterCanvas: View {
                     context: &context,
                     size: canvasSize,
                     zeroPoint: localZero,
+                    zoomGridX: localGridX,
+                    zoomGridY: localGridY,
+                    isCoreZoomed: localIsZoomed,
                     palette: localPalette,
                     language: localLanguage
                 )
-                Self.drawBubblesAndRepelledLabels(
+                if localShowTrails {
+                    Self.drawVelocityTrails(
+                        context: &context,
+                        trails: localTrails,
+                        palette: localPalette
+                    )
+                }
+                Self.drawBubbles(
                     context: &context,
                     points: localPoints,
-                    rows: localRows,
+                    focusedSymbol: localFocused,
+                    selectedSymbol: localSelected,
+                    palette: localPalette
+                )
+                if localShowCentroids {
+                    Self.drawLaneCentroids(
+                        context: &context,
+                        centroids: localCentroids,
+                        palette: localPalette
+                    )
+                }
+                Self.drawRepelledLabels(
+                    context: &context,
+                    points: localPoints,
                     focusedSymbol: localFocused,
                     selectedSymbol: localSelected,
                     palette: localPalette
@@ -1462,7 +1667,7 @@ private struct RotationScatterCanvas: View {
 
     private func selectNearest(to point: CGPoint, in plotted: [PlottedPoint]) {
         var best: (row: DailyOptionTickerRow, dist: CGFloat)? = nil
-        for item in plotted {
+        for item in plotted where item.isInPlotBounds {
             let dx = item.center.x - point.x
             let dy = item.center.y - point.y
             let dist = hypot(dx, dy)
@@ -1488,45 +1693,103 @@ private struct RotationScatterCanvas: View {
         return (safe >= 0 ? 1.0 : -1.0) * log1p(abs(safe) / k)
     }
 
-    private func computeLayout(in size: CGSize) -> (points: [PlottedPoint], zeroPoint: CGPoint) {
+    private func computeLayout(in size: CGSize) -> ScatterLayout {
         let padL: CGFloat = 24
         let padR: CGFloat = 24
-        let padT: CGFloat = 24
-        let padB: CGFloat = 24
+        let padT: CGFloat = 26
+        let padB: CGFloat = 26
         let plotW = max(20, size.width - padL - padR)
         let plotH = max(20, size.height - padT - padB)
 
         guard rows.isEmpty == false else {
-            return ([], CGPoint(x: size.width * 0.5, y: size.height * 0.5))
+            return ScatterLayout(
+                points: [],
+                trails: [],
+                centroids: [],
+                zeroPoint: CGPoint(x: size.width * 0.5, y: size.height * 0.5),
+                zoomGridX: [],
+                zoomGridY: []
+            )
         }
 
         let xRaw = rows.map { symlog($0.volDelta20DPct, scale: 32.0) }
         let yRaw = rows.map { symlog($0.premDelta20DPct, scale: 42.0) }
-        let xMin = min(-0.65, (xRaw.min() ?? -1.0) - 0.18)
-        let xMax = max(1.15, (xRaw.max() ?? 1.5) + 0.22)
-        let yMin = min(-0.65, (yRaw.min() ?? -1.0) - 0.18)
-        let yMax = max(1.15, (yRaw.max() ?? 1.5) + 0.22)
+
+        let xMin: Double
+        let xMax: Double
+        let yMin: Double
+        let yMax: Double
+
+        if isCoreZoomed {
+            let coreX = symlog(60.0, scale: 32.0)
+            let coreY = symlog(60.0, scale: 42.0)
+            xMin = -coreX
+            xMax = coreX
+            yMin = -coreY
+            yMax = coreY
+        } else {
+            xMin = min(-0.65, (xRaw.min() ?? -1.0) - 0.18)
+            xMax = max(1.15, (xRaw.max() ?? 1.5) + 0.22)
+            yMin = min(-0.65, (yRaw.min() ?? -1.0) - 0.18)
+            yMax = max(1.15, (yRaw.max() ?? 1.5) + 0.22)
+        }
 
         let xSpan = max(0.5, xMax - xMin)
         let ySpan = max(0.5, yMax - yMin)
 
         func mapX(_ sx: Double) -> CGFloat {
-            padL + CGFloat((sx - xMin) / xSpan) * plotW
+            let norm = CGFloat((sx - xMin) / xSpan)
+            return padL + norm * plotW
         }
         func mapY(_ sy: Double) -> CGFloat {
-            padT + CGFloat(1.0 - (sy - yMin) / ySpan) * plotH
+            let norm = CGFloat(1.0 - (sy - yMin) / ySpan)
+            return padT + norm * plotH
         }
 
         let zeroPt = CGPoint(x: mapX(0.0), y: mapY(0.0))
+        let zoomGridX: [CGFloat] = isCoreZoomed
+            ? [mapX(symlog(-30.0, scale: 32.0)), mapX(symlog(30.0, scale: 32.0))]
+            : []
+        let zoomGridY: [CGFloat] = isCoreZoomed
+            ? [mapY(symlog(-30.0, scale: 42.0)), mapY(symlog(30.0, scale: 42.0))]
+            : []
 
         let maxLogPrem = rows.map { log1p(max(0.0, OptionAnalyticsEngine.finite($0.premiumMillions))) }.max() ?? 1.0
         let safeMaxLog = max(1.0, maxLogPrem)
 
-        var points: [PlottedPoint] = rows.enumerated().map { idx, row in
+        let prioritySymbols: Set<String> = {
+            var set = Set<String>()
+            set.insert(focusedSymbol.uppercased())
+            if let sel = selectedSymbol { set.insert(sel.uppercased()) }
+            for row in rows.sorted(by: {
+                abs($0.volDelta20DPct) + abs($0.premDelta20DPct) * 0.25 > abs($1.volDelta20DPct) + abs($1.premDelta20DPct) * 0.25
+            }).prefix(12) {
+                set.insert(row.symbol.uppercased())
+            }
+            for row in rows.sorted(by: { $0.premiumMillions > $1.premiumMillions }).prefix(6) {
+                set.insert(row.symbol.uppercased())
+            }
+            return set
+        }()
+
+        let minBoundX: CGFloat = padL - 10.0
+        let maxBoundX: CGFloat = size.width - padR + 10.0
+        let minBoundY: CGFloat = padT - 10.0
+        let maxBoundY: CGFloat = size.height - padB + 10.0
+
+        var radiusBySymbol: [String: CGFloat] = [:]
+        var inBoundsCount = 0
+        var preliminaryPoints: [PlottedPoint] = []
+        preliminaryPoints.reserveCapacity(rows.count)
+
+        for (idx, row) in rows.enumerated() {
             let cx = mapX(xRaw[idx])
             let cy = mapY(yRaw[idx])
+            let inBounds = cx >= minBoundX && cx <= maxBoundX && cy >= minBoundY && cy <= maxBoundY
+            if inBounds { inBoundsCount += 1 }
             let logPrem = log1p(max(0.0, OptionAnalyticsEngine.finite(row.premiumMillions)))
             let radius = CGFloat(6.5 + (logPrem / safeMaxLog) * 11.5)
+            radiusBySymbol[row.symbol.uppercased()] = radius
             let color = HeatColorScale.quadrantAccent(
                 volDeltaPct: row.volDelta20DPct,
                 premDeltaPct: row.premDelta20DPct,
@@ -1535,24 +1798,49 @@ private struct RotationScatterCanvas: View {
             let approxWidth = CGFloat(max(26, row.symbol.count * 7 + 8))
             let approxHeight: CGFloat = 14
             let initialOffsetY: CGFloat = (idx % 2 == 0) ? -(radius + 9.0) : (radius + 9.0)
-            return PlottedPoint(
-                row: row,
-                center: CGPoint(x: cx, y: cy),
-                radius: radius,
-                color: color,
-                labelCenter: CGPoint(x: cx, y: cy + initialOffsetY),
-                labelSize: CGSize(width: approxWidth, height: approxHeight)
+            preliminaryPoints.append(
+                PlottedPoint(
+                    row: row,
+                    center: CGPoint(x: cx, y: cy),
+                    radius: radius,
+                    color: color,
+                    isInPlotBounds: inBounds,
+                    showLabel: false,
+                    labelCenter: CGPoint(x: cx, y: cy + initialOffsetY),
+                    labelSize: CGSize(width: approxWidth, height: approxHeight)
+                )
             )
         }
 
-        let iterations = 24
-        for _ in 0..<iterations {
-            for i in 0..<points.count {
+        let showAllVisibleLabels = inBoundsCount <= 14
+        var points: [PlottedPoint] = preliminaryPoints.map { pt in
+            let shouldShow = pt.isInPlotBounds && (showAllVisibleLabels || prioritySymbols.contains(pt.row.symbol.uppercased()))
+            return PlottedPoint(
+                row: pt.row,
+                center: pt.center,
+                radius: pt.radius,
+                color: pt.color,
+                isInPlotBounds: pt.isInPlotBounds,
+                showLabel: shouldShow,
+                labelCenter: pt.labelCenter,
+                labelSize: pt.labelSize
+            )
+        }
+
+        let minLabelY: CGFloat = 24.0
+        let maxLabelY: CGFloat = max(minLabelY + 4.0, size.height - 24.0)
+
+        let labelIndices = points.indices.filter { points[$0].showLabel }
+        let visibleIndices = points.indices.filter { points[$0].isInPlotBounds }
+
+        // Pass 1: Collision-repulsion for active ticker labels
+        for _ in 0..<24 {
+            for i in labelIndices {
                 var fx: CGFloat = 0
                 var fy: CGFloat = 0
                 let pi = points[i]
 
-                for j in 0..<points.count where i != j {
+                for j in labelIndices where i != j {
                     let pj = points[j]
                     let dx = pi.labelCenter.x - pj.labelCenter.x
                     let dy = pi.labelCenter.y - pj.labelCenter.y
@@ -1569,7 +1857,10 @@ private struct RotationScatterCanvas: View {
                             fx += dir * (overlapX * 0.55 + 0.6)
                         }
                     }
+                }
 
+                for j in visibleIndices where i != j {
+                    let pj = points[j]
                     let bdx = pi.labelCenter.x - pj.center.x
                     let bdy = pi.labelCenter.y - pj.center.y
                     let bDist = max(1.0, hypot(bdx, bdy))
@@ -1589,21 +1880,184 @@ private struct RotationScatterCanvas: View {
                 let nx = pi.labelCenter.x + fx
                 let ny = pi.labelCenter.y + fy
                 let halfW = pi.labelSize.width * 0.5 + 4.0
-                let halfH = pi.labelSize.height * 0.5 + 4.0
                 points[i].labelCenter = CGPoint(
                     x: min(max(nx, halfW), max(halfW, size.width - halfW)),
-                    y: min(max(ny, halfH), max(halfH, size.height - halfH))
+                    y: min(max(ny, minLabelY), maxLabelY)
                 )
             }
         }
 
-        return (points, zeroPt)
+        // Map top-12 velocity trails
+        var plottedTrails: [PlottedTrail] = []
+        if showTrails {
+            plottedTrails.reserveCapacity(trails.count)
+            for trail in trails {
+                let mapped: [CGPoint] = trail.points.compactMap { pt in
+                    let px = mapX(symlog(pt.volDeltaPct, scale: 32.0))
+                    let py = mapY(symlog(pt.premDeltaPct, scale: 42.0))
+                    guard px.isFinite && py.isFinite else { return nil }
+                    return CGPoint(x: px, y: py)
+                }
+                guard mapped.count >= 2, let lastDataPt = trail.points.last else { continue }
+                let key = trail.symbol.uppercased()
+                let isHighlighted = (selectedSymbol?.caseInsensitiveCompare(trail.symbol) == .orderedSame)
+                    || (focusedSymbol.caseInsensitiveCompare(trail.symbol) == .orderedSame)
+                let trailColor = isHighlighted
+                    ? palette.accentGold
+                    : HeatColorScale.quadrantAccent(
+                        volDeltaPct: lastDataPt.volDeltaPct,
+                        premDeltaPct: lastDataPt.premDeltaPct,
+                        palette: palette
+                    )
+                let bubbleR = radiusBySymbol[key] ?? 8.0
+                plottedTrails.append(
+                    PlottedTrail(
+                        symbol: trail.symbol,
+                        points: mapped,
+                        bubbleRadius: bubbleR,
+                        color: trailColor,
+                        isHighlighted: isHighlighted
+                    )
+                )
+            }
+        }
+
+        // Map lane centroids & run Pass 2 non-overlapping tag repulsion
+        var plottedCentroids: [PlottedCentroid] = []
+        if showCentroids {
+            let isZH = language == .zhHans
+            for (idx, centroid) in centroids.enumerated() where centroid.count > 0 {
+                let cx = mapX(symlog(centroid.avgVolDeltaPct, scale: 32.0))
+                let cy = mapY(symlog(centroid.avgPremDeltaPct, scale: 42.0))
+                guard cx.isFinite && cy.isFinite else { continue }
+                guard cx >= minBoundX && cx <= maxBoundX && cy >= minBoundY && cy <= maxBoundY else { continue }
+
+                let fillColor: Color
+                let borderColor: Color
+                let tagText: String
+                switch centroid.lane {
+                case .index:
+                    fillColor = palette.accentGold
+                    borderColor = palette.inkPrimary
+                    tagText = isZH ? "◆指数" : "◆Idx"
+                case .etf:
+                    fillColor = palette.positiveEmerald
+                    borderColor = palette.card
+                    tagText = "◆ETF"
+                case .singleStock:
+                    fillColor = palette.inkPrimary
+                    borderColor = palette.accentGold
+                    tagText = isZH ? "◆个股" : "◆Stk"
+                }
+
+                let approxW = CGFloat(max(42, tagText.count * 9 + 10))
+                let approxH: CGFloat = 15.0
+                let offsetY: CGFloat = (idx % 2 == 0) ? -18.0 : 18.0
+                plottedCentroids.append(
+                    PlottedCentroid(
+                        lane: centroid.lane,
+                        count: centroid.count,
+                        center: CGPoint(x: cx, y: cy),
+                        fillColor: fillColor,
+                        borderColor: borderColor,
+                        tagText: tagText,
+                        labelCenter: CGPoint(x: cx, y: cy + offsetY),
+                        labelSize: CGSize(width: approxW, height: approxH)
+                    )
+                )
+            }
+
+            // Pass 2: Separate centroid tags from each other and from ticker pills
+            for _ in 0..<22 {
+                for i in 0..<plottedCentroids.count {
+                    var fx: CGFloat = 0
+                    var fy: CGFloat = 0
+                    let ci = plottedCentroids[i]
+
+                    // Repel against other centroid tags
+                    for j in 0..<plottedCentroids.count where i != j {
+                        let cj = plottedCentroids[j]
+                        let dx = ci.labelCenter.x - cj.labelCenter.x
+                        let dy = ci.labelCenter.y - cj.labelCenter.y
+                        let minDX = (ci.labelSize.width + cj.labelSize.width) * 0.5 + 6.0
+                        let minDY = (ci.labelSize.height + cj.labelSize.height) * 0.5 + 4.0
+                        let overlapX = minDX - abs(dx)
+                        let overlapY = minDY - abs(dy)
+                        if overlapX > 0 && overlapY > 0 {
+                            if overlapY <= overlapX {
+                                let dir: CGFloat = (dy == 0) ? (i < j ? -1 : 1) : (dy > 0 ? 1 : -1)
+                                fy += dir * (overlapY * 0.6 + 0.8)
+                            } else {
+                                let dir: CGFloat = (dx == 0) ? (i < j ? -1 : 1) : (dx > 0 ? 1 : -1)
+                                fx += dir * (overlapX * 0.6 + 0.8)
+                            }
+                        }
+
+                        // Repel away from other centroid diamonds
+                        let ddx = ci.labelCenter.x - cj.center.x
+                        let ddy = ci.labelCenter.y - cj.center.y
+                        let dDist = max(1.0, hypot(ddx, ddy))
+                        if dDist < 18.0 {
+                            let push = (18.0 - dDist) * 0.4
+                            fx += (ddx / dDist) * push
+                            fy += (ddy / dDist) * push
+                        }
+                    }
+
+                    // Repel against active ticker label pills
+                    for tIdx in labelIndices {
+                        let pt = points[tIdx]
+                        let dx = ci.labelCenter.x - pt.labelCenter.x
+                        let dy = ci.labelCenter.y - pt.labelCenter.y
+                        let minDX = (ci.labelSize.width + pt.labelSize.width) * 0.5 + 4.0
+                        let minDY = (ci.labelSize.height + pt.labelSize.height) * 0.5 + 3.0
+                        let overlapX = minDX - abs(dx)
+                        let overlapY = minDY - abs(dy)
+                        if overlapX > 0 && overlapY > 0 {
+                            if overlapY <= overlapX {
+                                let dir: CGFloat = dy >= 0 ? 1 : -1
+                                fy += dir * (overlapY * 0.55 + 0.7)
+                            } else {
+                                let dir: CGFloat = dx >= 0 ? 1 : -1
+                                fx += dir * (overlapX * 0.55 + 0.7)
+                            }
+                        }
+                    }
+
+                    // Gentle anchor spring toward own diamond marker
+                    let anchorX = ci.center.x
+                    let anchorY = ci.center.y - 17.0
+                    fx += (anchorX - ci.labelCenter.x) * 0.07
+                    fy += (anchorY - ci.labelCenter.y) * 0.07
+
+                    let nx = ci.labelCenter.x + fx
+                    let ny = ci.labelCenter.y + fy
+                    let halfW = ci.labelSize.width * 0.5 + 5.0
+                    plottedCentroids[i].labelCenter = CGPoint(
+                        x: min(max(nx, halfW), max(halfW, size.width - halfW)),
+                        y: min(max(ny, minLabelY), maxLabelY)
+                    )
+                }
+            }
+        }
+
+        return ScatterLayout(
+            points: points,
+            trails: plottedTrails,
+            centroids: plottedCentroids,
+            zeroPoint: zeroPt,
+            zoomGridX: zoomGridX,
+            zoomGridY: zoomGridY
+        )
     }
 
     nonisolated private static func drawBackgroundAndCrosshairs(
         context: inout GraphicsContext,
         size: CGSize,
         zeroPoint: CGPoint,
+        zoomGridX: [CGFloat],
+        zoomGridY: [CGFloat],
+        isCoreZoomed: Bool,
         palette: OptionPalette,
         language: AppLanguage
     ) {
@@ -1615,6 +2069,22 @@ private struct RotationScatterCanvas: View {
 
         let llRect = CGRect(x: 0, y: zeroPoint.y, width: max(0, zeroPoint.x), height: max(0, size.height - zeroPoint.y))
         context.fill(Path(llRect), with: .color(palette.bearishCobalt.opacity(palette.isDark ? 0.08 : 0.05)))
+
+        if isCoreZoomed {
+            let guideColor = palette.chartGridline
+            for gx in zoomGridX where gx > 4 && gx < size.width - 4 {
+                var gp = Path()
+                gp.move(to: CGPoint(x: gx, y: 0))
+                gp.addLine(to: CGPoint(x: gx, y: size.height))
+                context.stroke(gp, with: .color(guideColor), style: StrokeStyle(lineWidth: 0.8, dash: [2, 3]))
+            }
+            for gy in zoomGridY where gy > 4 && gy < size.height - 4 {
+                var gp = Path()
+                gp.move(to: CGPoint(x: 0, y: gy))
+                gp.addLine(to: CGPoint(x: size.width, y: gy))
+                context.stroke(gp, with: .color(guideColor), style: StrokeStyle(lineWidth: 0.8, dash: [2, 3]))
+            }
+        }
 
         var vAxis = Path()
         vAxis.move(to: CGPoint(x: zeroPoint.x, y: 0))
@@ -1650,17 +2120,124 @@ private struct RotationScatterCanvas: View {
             at: CGPoint(x: 8, y: size.height - 10),
             anchor: .leading
         )
+
+        if isCoreZoomed {
+            let badgeW: CGFloat = 58
+            let badgeH: CGFloat = 15
+            let badgeRect = CGRect(x: (size.width - badgeW) * 0.5, y: 4, width: badgeW, height: badgeH)
+            let badgePath = Path(roundedRect: badgeRect, cornerRadius: 4)
+            context.fill(badgePath, with: .color(palette.accentGold.opacity(palette.isDark ? 0.24 : 0.16)))
+            context.stroke(badgePath, with: .color(palette.accentGold.opacity(0.7)), style: StrokeStyle(lineWidth: 0.8))
+            context.draw(
+                Text("2× ±60%")
+                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(palette.isDark ? palette.accentGold : palette.accentGoldSoft),
+                at: CGPoint(x: badgeRect.midX, y: badgeRect.midY),
+                anchor: .center
+            )
+        }
     }
 
-    nonisolated private static func drawBubblesAndRepelledLabels(
+    nonisolated private static func drawVelocityTrails(
+        context: inout GraphicsContext,
+        trails: [PlottedTrail],
+        palette: OptionPalette
+    ) {
+        let darkBoost: Double = palette.isDark ? 0.10 : 0.0
+
+        for trail in trails where trail.points.count >= 2 {
+            let pts = trail.points
+            let segCount = pts.count - 1
+
+            // Draw fading segments from oldest -> newest
+            for segIdx in 0..<segCount {
+                let p0 = pts[segIdx]
+                let p1 = pts[segIdx + 1]
+                let isFinalSeg = (segIdx == segCount - 1)
+                let dx = p1.x - p0.x
+                let dy = p1.y - p0.y
+                let dist = hypot(dx, dy)
+                guard dist > 1.0 else { continue }
+
+                var endPt = p1
+                if isFinalSeg && dist > trail.bubbleRadius + 3.0 {
+                    let ux = dx / dist
+                    let uy = dy / dist
+                    let trim = trail.bubbleRadius + 1.5
+                    endPt = CGPoint(x: p1.x - ux * trim, y: p1.y - uy * trim)
+                }
+
+                var segPath = Path()
+                segPath.move(to: p0)
+                segPath.addLine(to: endPt)
+
+                let baseAlpha: Double
+                let lineW: CGFloat
+                if isFinalSeg {
+                    baseAlpha = (trail.isHighlighted ? 0.88 : 0.68) + darkBoost
+                    lineW = trail.isHighlighted ? 2.3 : 1.85
+                } else {
+                    baseAlpha = (trail.isHighlighted ? 0.50 : 0.30) + darkBoost
+                    lineW = trail.isHighlighted ? 1.5 : 1.15
+                }
+
+                context.stroke(
+                    segPath,
+                    with: .color(trail.color.opacity(min(1.0, baseAlpha))),
+                    style: StrokeStyle(lineWidth: lineW, lineCap: .round, lineJoin: .round)
+                )
+
+                // Direction vector arrowhead into current bubble
+                if isFinalSeg && dist > trail.bubbleRadius + 7.0 {
+                    let ux = dx / dist
+                    let uy = dy / dist
+                    let arrowLen: CGFloat = trail.isHighlighted ? 6.8 : 5.6
+                    let wingCos: CGFloat = 0.866 // cos(30 deg)
+                    let wingSin: CGFloat = 0.500 // sin(30 deg)
+
+                    let bx = -ux * arrowLen
+                    let by = -uy * arrowLen
+                    let leftWing = CGPoint(
+                        x: endPt.x + bx * wingCos - by * wingSin,
+                        y: endPt.y + bx * wingSin + by * wingCos
+                    )
+                    let rightWing = CGPoint(
+                        x: endPt.x + bx * wingCos + by * wingSin,
+                        y: endPt.y - bx * wingSin + by * wingCos
+                    )
+
+                    var arrowPath = Path()
+                    arrowPath.move(to: leftWing)
+                    arrowPath.addLine(to: endPt)
+                    arrowPath.addLine(to: rightWing)
+                    context.stroke(
+                        arrowPath,
+                        with: .color(trail.color.opacity(min(1.0, baseAlpha + 0.12))),
+                        style: StrokeStyle(lineWidth: lineW * 0.9, lineCap: .round, lineJoin: .round)
+                    )
+                }
+            }
+
+            // Draw fading historical tail dots (all points prior to current bubble)
+            for idx in 0..<(pts.count - 1) {
+                let pt = pts[idx]
+                let progress = Double(idx + 1) / Double(pts.count)
+                let dotR: CGFloat = CGFloat(1.8 + progress * 1.4)
+                let dotAlpha = min(1.0, (0.28 + progress * 0.38) + darkBoost)
+                let dotRect = CGRect(x: pt.x - dotR, y: pt.y - dotR, width: dotR * 2, height: dotR * 2)
+                context.fill(Path(ellipseIn: dotRect), with: .color(trail.color.opacity(dotAlpha)))
+            }
+        }
+    }
+
+    nonisolated private static func drawBubbles(
         context: inout GraphicsContext,
         points: [PlottedPoint],
-        rows: [DailyOptionTickerRow],
         focusedSymbol: String,
         selectedSymbol: String?,
         palette: OptionPalette
     ) {
-        let sortedBySize = points.sorted { $0.radius > $1.radius }
+        let sortedBySize = points.filter(\.isInPlotBounds).sorted { $0.radius > $1.radius }
         for item in sortedBySize {
             let isSelected = selectedSymbol?.caseInsensitiveCompare(item.row.symbol) == .orderedSame
             let isFocused = focusedSymbol.caseInsensitiveCompare(item.row.symbol) == .orderedSame
@@ -1690,22 +2267,90 @@ private struct RotationScatterCanvas: View {
                 )
             }
         }
+    }
 
-        let prioritySymbols: Set<String> = {
-            var set = Set<String>()
-            set.insert(focusedSymbol.uppercased())
-            if let sel = selectedSymbol { set.insert(sel.uppercased()) }
-            for row in rows.sorted(by: { abs($0.volDelta20DPct) + abs($0.premDelta20DPct) * 0.25 > abs($1.volDelta20DPct) + abs($1.premDelta20DPct) * 0.25 }).prefix(12) {
-                set.insert(row.symbol.uppercased())
-            }
-            for row in rows.sorted(by: { $0.premiumMillions > $1.premiumMillions }).prefix(6) {
-                set.insert(row.symbol.uppercased())
-            }
-            return set
-        }()
+    nonisolated private static func drawLaneCentroids(
+        context: inout GraphicsContext,
+        centroids: [PlottedCentroid],
+        palette: OptionPalette
+    ) {
+        for item in centroids {
+            let cx = item.center.x
+            let cy = item.center.y
 
-        let showAllLabels = points.count <= 14
-        for item in points where showAllLabels || prioritySymbols.contains(item.row.symbol.uppercased()) {
+            // Subtle outer halo ring
+            let haloR: CGFloat = 11.5
+            let haloRect = CGRect(x: cx - haloR, y: cy - haloR, width: haloR * 2, height: haloR * 2)
+            context.stroke(
+                Path(ellipseIn: haloRect),
+                with: .color(item.fillColor.opacity(palette.isDark ? 0.45 : 0.34)),
+                style: StrokeStyle(lineWidth: 1.0, dash: [2.5, 2.5])
+            )
+
+            // Crisp weighted diamond marker
+            let halfD: CGFloat = 7.5
+            var diamond = Path()
+            diamond.move(to: CGPoint(x: cx, y: cy - halfD))
+            diamond.addLine(to: CGPoint(x: cx + halfD, y: cy))
+            diamond.addLine(to: CGPoint(x: cx, y: cy + halfD))
+            diamond.addLine(to: CGPoint(x: cx - halfD, y: cy))
+            diamond.closeSubpath()
+
+            context.fill(diamond, with: .color(item.fillColor))
+            context.stroke(diamond, with: .color(item.borderColor), style: StrokeStyle(lineWidth: 1.5))
+
+            let pinR: CGFloat = 2.0
+            let pinRect = CGRect(x: cx - pinR, y: cy - pinR, width: pinR * 2, height: pinR * 2)
+            context.fill(Path(ellipseIn: pinRect), with: .color(palette.card))
+
+            // Leader line if centroid tag was repelled away from diamond
+            let dist = hypot(item.labelCenter.x - cx, item.labelCenter.y - cy)
+            if dist > 13.0 {
+                var leader = Path()
+                leader.move(to: item.center)
+                leader.addLine(to: item.labelCenter)
+                context.stroke(
+                    leader,
+                    with: .color(item.fillColor.opacity(0.6)),
+                    style: StrokeStyle(lineWidth: 0.9, dash: [2, 2])
+                )
+            }
+
+            // Clean non-overlapping centroid tag pill
+            let pillRect = CGRect(
+                x: item.labelCenter.x - item.labelSize.width * 0.5,
+                y: item.labelCenter.y - item.labelSize.height * 0.5,
+                width: item.labelSize.width,
+                height: item.labelSize.height
+            )
+            let pillPath = Path(roundedRect: pillRect, cornerRadius: 4)
+            context.fill(
+                pillPath,
+                with: .color(palette.isDark ? palette.surfaceElevated.opacity(0.95) : palette.card.opacity(0.95))
+            )
+            context.stroke(
+                pillPath,
+                with: .color(item.fillColor),
+                style: StrokeStyle(lineWidth: 1.1)
+            )
+            context.draw(
+                Text(item.tagText)
+                    .font(.system(size: 8.8, weight: .bold, design: .monospaced))
+                    .foregroundStyle(item.lane == .singleStock ? palette.inkPrimary : item.fillColor),
+                at: item.labelCenter,
+                anchor: .center
+            )
+        }
+    }
+
+    nonisolated private static func drawRepelledLabels(
+        context: inout GraphicsContext,
+        points: [PlottedPoint],
+        focusedSymbol: String,
+        selectedSymbol: String?,
+        palette: OptionPalette
+    ) {
+        for item in points where item.showLabel {
             let isHighlighted = (selectedSymbol?.caseInsensitiveCompare(item.row.symbol) == .orderedSame)
                 || (focusedSymbol.caseInsensitiveCompare(item.row.symbol) == .orderedSame)
 

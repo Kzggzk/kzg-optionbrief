@@ -60,6 +60,7 @@ public struct SymbolFocusSheet: View {
                     heroHeaderCard
                     coreMetricsGrid
                     hottestContractCard
+                    lanePeerRankCard
                     leapAndLotSection
                     sparkline60DCard
                     intraday13SlotCard
@@ -313,6 +314,107 @@ public struct SymbolFocusSheet: View {
         .editorialCard(accent: isCall ? .terracotta : .cobalt, padding: 14)
     }
 
+    // MARK: Lane Peer Relative Rank Card (v1.03 Symbol Lens 2.0)
+
+    private var lanePeerRankCard: some View {
+        let peer = OptionAnalyticsEngine.peerRelativeRank(for: row, in: viewModel.snapshot.allRankedRows)
+        let laneTitle = isChinese ? peer.lane.titleZH : peer.lane.titleEN
+        let rankBadge = "#\(peer.laneRank) / \(peer.laneCount) \(laneTitle)"
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.t("同通道百分位", "LANE PEER RANK", lang))
+                        .font(OptionTypography.eyebrow)
+                        .foregroundStyle(palette.inkMuted)
+                    Text(L10n.t("与同通道活跃标的横向分位对比", "Cross-sectional percentile within peer lane", lang))
+                        .font(OptionTypography.micro)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+                Spacer(minLength: 6)
+                EditorialBadge(
+                    rankBadge,
+                    tone: peer.laneRank <= 3 ? .gold : .neutral,
+                    isMonospaced: true
+                )
+            }
+
+            VStack(spacing: 8) {
+                peerPercentileBarRow(
+                    label: L10n.t("成交量", "Volume", lang),
+                    percentile: peer.volumePercentile,
+                    barColor: peer.volumePercentile >= 70.0
+                        ? palette.bullishTerracotta
+                        : (peer.volumePercentile >= 40.0 ? palette.accentGold : palette.bearishCobalt)
+                )
+                peerPercentileBarRow(
+                    label: L10n.t("CP 偏向", "CP Tilt", lang),
+                    percentile: peer.cpPercentile,
+                    barColor: peer.cpPercentile >= 65.0
+                        ? palette.bullishTerracotta
+                        : (peer.cpPercentile <= 35.0 ? palette.bearishCobalt : palette.accentGold)
+                )
+                peerPercentileBarRow(
+                    label: L10n.t("LEAP 偏向", "LEAP Tilt", lang),
+                    percentile: peer.leapPercentile,
+                    barColor: peer.leapPercentile >= 65.0
+                        ? palette.positiveEmerald
+                        : (peer.leapPercentile >= 35.0 ? palette.accentGold : palette.bearishCobalt)
+                )
+                peerPercentileBarRow(
+                    label: L10n.t("均笔手数", "Lot Size", lang),
+                    percentile: peer.lotSizePercentile,
+                    barColor: peer.lotSizePercentile >= 65.0
+                        ? (palette.isDark ? palette.accentGold : palette.accentGoldSoft)
+                        : palette.bearishCobalt
+                )
+            }
+        }
+        .editorialCard(accent: .gold, padding: 13)
+        .accessibilityIdentifier("symbol_focus_peer_rank_card")
+    }
+
+    private func peerPercentileBarRow(label: String, percentile: Double, barColor: Color) -> some View {
+        let clampedPct = OptionAnalyticsEngine.clamped(percentile, min: 0.0, max: 100.0)
+        let frac = CGFloat(clampedPct / 100.0)
+
+        return HStack(spacing: 10) {
+            Text(label)
+                .font(OptionTypography.caption)
+                .foregroundStyle(palette.inkSecondary)
+                .lineLimit(1)
+                .frame(width: 68, alignment: .leading)
+
+            GeometryReader { geo in
+                let trackW = max(8.0, geo.size.width)
+                let fillW = max(4.0, trackW * frac)
+                let midX = trackW * 0.5
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(palette.surfaceSubtle)
+                        .frame(width: trackW, height: 7)
+                    Capsule()
+                        .fill(barColor)
+                        .frame(width: min(trackW, fillW), height: 7)
+                    Rectangle()
+                        .fill(palette.hairlineStrong)
+                        .frame(width: 1, height: 11)
+                        .offset(x: midX - 0.5)
+                }
+                .frame(width: trackW, height: 11, alignment: .leading)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 11)
+
+            Text("P\(OptionAnalyticsEngine.safeInt(clampedPct))")
+                .font(OptionTypography.monoTableBold)
+                .monospacedDigit()
+                .foregroundStyle(barColor)
+                .lineLimit(1)
+                .frame(width: 38, alignment: .trailing)
+        }
+    }
+
     // MARK: Far-Dated LEAP Bias + Avg Lot Size Microstructure
 
     private var leapAndLotSection: some View {
@@ -434,52 +536,120 @@ public struct SymbolFocusSheet: View {
         )
     }
 
-    // MARK: Scrubbable 60-Session Volume Sparkline Canvas
+    // MARK: Scrubbable 60-Session Volume Sparkline Canvas (with 20D Rolling MA)
 
     private var sparkline60DCard: some View {
         let series = row.sparkline60D.filter { $0.isFinite }
+        let rollingMA20 = Self.computeRollingMA(series, window: 20)
         let trailing20 = Array(series.suffix(20))
         let avg20 = trailing20.isEmpty ? 0.0 : (trailing20.reduce(0.0, +) / Double(trailing20.count))
         let accentColor = row.isWarming ? palette.bullishTerracotta : palette.bearishCobalt
 
-        let readoutText: String = {
+        let activeIndex: Int? = {
             if let idx = scrubbedSparkIndex, idx >= 0, idx < series.count {
+                return idx
+            }
+            return nil
+        }()
+
+        let inspectedIndex = activeIndex ?? max(0, series.count - 1)
+        let inspectedVol = series.indices.contains(inspectedIndex) ? series[inspectedIndex] : 0.0
+        let inspectedMA = rollingMA20.indices.contains(inspectedIndex) ? rollingMA20[inspectedIndex] : avg20
+        let deltaVsMAPct: Double = {
+            guard inspectedMA > 1e-6 else { return 0.0 }
+            return OptionAnalyticsEngine.finite(((inspectedVol - inspectedMA) / inspectedMA) * 100.0)
+        }()
+
+        let readoutText: String = {
+            if let idx = activeIndex {
                 let offsetFromEnd = (series.count - 1) - idx
                 let sessionTag = offsetFromEnd == 0
                     ? L10n.t("当日", "Today", lang)
                     : "T-\(offsetFromEnd)"
-                return "\(sessionTag) · \(OptionAnalyticsEngine.safeFormatVolumeTenK(series[idx], isChinese: isChinese))"
+                return "\(sessionTag) · \(OptionAnalyticsEngine.safeFormatVolumeTenK(inspectedVol, isChinese: isChinese))"
             }
-            return "\(L10n.t("20日均值", "20D Avg", lang)) \(OptionAnalyticsEngine.safeFormatVolumeTenK(avg20, isChinese: isChinese))"
+            return "\(L10n.t("20日均线", "20D MA", lang)) \(OptionAnalyticsEngine.safeFormatVolumeTenK(inspectedMA, isChinese: isChinese))"
         }()
 
+        let deltaBadgeText = "vs 20D MA \(OptionAnalyticsEngine.safeFormatPct(deltaVsMAPct))"
+        let deltaTone: EditorialBadge.BadgeTone = deltaVsMAPct >= 0 ? .bullish : .bearish
+
         return VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(L10n.t("60 交易日成交量轨迹", "60-SESSION VOLUME SPARKLINE", lang))
+                    Text(L10n.t("60 交易日成交量与 20D 均线", "60-SESSION VOLUME & 20D ROLLING MA", lang))
                         .font(OptionTypography.eyebrow)
                         .foregroundStyle(palette.inkMuted)
                     Text(readoutText)
                         .font(OptionTypography.monoMetric)
                         .monospacedDigit()
-                        .foregroundStyle(scrubbedSparkIndex != nil ? palette.accentGold : palette.inkPrimary)
+                        .foregroundStyle(activeIndex != nil ? palette.accentGold : palette.inkPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
-                Spacer()
-                Text(L10n.t("左右拖动读数", "Drag to scrub", lang))
-                    .font(OptionTypography.micro)
-                    .foregroundStyle(palette.inkMuted)
+                Spacer(minLength: 6)
+                VStack(alignment: .trailing, spacing: 3) {
+                    EditorialBadge(deltaBadgeText, tone: deltaTone, isMonospaced: true)
+                    Text(L10n.t("左右拖动读数", "Drag to scrub", lang))
+                        .font(OptionTypography.micro)
+                        .foregroundStyle(palette.inkMuted)
+                }
             }
 
             DetailScrubSparklineCanvas(
                 values: series,
+                rollingMA: rollingMA20,
                 referenceLine: avg20,
                 strokeColor: accentColor,
                 palette: palette,
                 scrubIndex: $scrubbedSparkIndex
             )
-            .frame(height: 120)
+            .frame(height: 124)
+
+            HStack(spacing: 12) {
+                HStack(spacing: 5) {
+                    Rectangle()
+                        .fill(accentColor)
+                        .frame(width: 12, height: 2)
+                    Text(L10n.t("日成交量", "Daily Vol", lang))
+                }
+                HStack(spacing: 5) {
+                    Rectangle()
+                        .fill(palette.accentGold)
+                        .frame(width: 12, height: 1.8)
+                    Text(L10n.t("20日滚动均线 (虚线)", "20D Rolling MA (dashed)", lang))
+                }
+                Spacer()
+                if activeIndex != nil {
+                    Text("MA \(OptionAnalyticsEngine.safeFormatVolumeTenK(inspectedMA, isChinese: isChinese))")
+                        .monospacedDigit()
+                        .foregroundStyle(palette.accentGold)
+                }
+            }
+            .font(OptionTypography.monoMicro)
+            .foregroundStyle(palette.inkMuted)
+            .lineLimit(1)
+            .minimumScaleFactor(0.78)
         }
         .editorialCard(accent: row.isWarming ? .terracotta : .cobalt, padding: 14)
+    }
+
+    private static func computeRollingMA(_ values: [Double], window: Int) -> [Double] {
+        guard values.isEmpty == false else { return [] }
+        let safeWindow = max(1, window)
+        var result: [Double] = []
+        result.reserveCapacity(values.count)
+        var runningSum = 0.0
+        for idx in 0..<values.count {
+            let v = OptionAnalyticsEngine.finite(values[idx])
+            runningSum += v
+            if idx >= safeWindow {
+                runningSum -= OptionAnalyticsEngine.finite(values[idx - safeWindow])
+            }
+            let count = min(idx + 1, safeWindow)
+            result.append(OptionAnalyticsEngine.finite(runningSum / Double(count)))
+        }
+        return result
     }
 
     // MARK: 13-Slot Intraday Curve Canvas
@@ -940,7 +1110,7 @@ public struct OptionChainSheet: View {
 
                     HairlineDivider()
 
-                    HStack(spacing: 8) {
+                    HStack(spacing: 5) {
                         greekPill("Δ", String(format: "%+.2f", OptionAnalyticsEngine.finite(item.delta)))
                         greekPill("Γ", String(format: "%.3f", OptionAnalyticsEngine.finite(item.gamma)))
                         greekPill("Θ", String(format: "%+.2f", OptionAnalyticsEngine.finite(item.theta)))
@@ -951,20 +1121,17 @@ public struct OptionChainSheet: View {
                         Button {
                             viewModel.addPayoffLeg(from: item, isLong: true)
                         } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "plus.circle.fill")
-                                    .font(.system(size: 11, weight: .semibold))
-                                Text(L10n.t("送入盈亏实验", "Send to Payoff Lab", lang))
-                                    .font(OptionTypography.micro)
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(palette.accentGoldInk)
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 34)
-                            .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(palette.accentGold)
-                            )
+                            Text(L10n.t("+ 盈亏图", "+ Payoff", lang))
+                                .font(OptionTypography.eyebrow)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .foregroundStyle(palette.accentGoldInk)
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: 34)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(palette.accentGold)
+                                )
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("chain_send_payoff_\(item.contractTicker)")
@@ -988,8 +1155,10 @@ public struct OptionChainSheet: View {
                 .font(OptionTypography.monoContract)
                 .monospacedDigit()
                 .foregroundStyle(palette.inkPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 5)
         .padding(.vertical, 4)
         .background(
             RoundedRectangle(cornerRadius: 5, style: .continuous)
@@ -2338,6 +2507,7 @@ private struct DetailStaticSparklineCanvas: View {
 
 private struct DetailScrubSparklineCanvas: View {
     let values: [Double]
+    let rollingMA: [Double]
     let referenceLine: Double
     let strokeColor: Color
     let palette: OptionPalette
@@ -2345,6 +2515,7 @@ private struct DetailScrubSparklineCanvas: View {
 
     var body: some View {
         let localValues = values
+        let localMA = rollingMA
         let localRef = referenceLine
         let localStroke = strokeColor
         let localPalette = palette
@@ -2354,17 +2525,34 @@ private struct DetailScrubSparklineCanvas: View {
             let size = proxy.size
             Canvas { context, canvasSize in
                 guard localValues.count >= 2, canvasSize.width > 8, canvasSize.height > 8 else { return }
-                let lo = min(localValues.min() ?? 0, localRef)
-                let hi = max(localValues.max() ?? 1, localRef)
+                let maValid = localMA.filter { $0.isFinite }
+                let minBase = min(localValues.min() ?? 0, localRef)
+                let maxBase = max(localValues.max() ?? 1, localRef)
+                let lo = min(minBase, maValid.min() ?? minBase)
+                let hi = max(maxBase, maValid.max() ?? maxBase)
                 let span = max(1e-6, hi - lo)
                 let padY: CGFloat = 10
                 let usableH = max(1, canvasSize.height - padY * 2)
 
-                let refY = padY + (1.0 - CGFloat((localRef - lo) / span)) * usableH
+                let denomX = CGFloat(localValues.count - 1)
+                func mapX(_ idx: Int) -> CGFloat {
+                    (CGFloat(idx) / denomX) * canvasSize.width
+                }
+                func mapY(_ val: Double) -> CGFloat {
+                    let norm = CGFloat((OptionAnalyticsEngine.finite(val) - lo) / span)
+                    return padY + (1.0 - norm) * usableH
+                }
+
+                // Subtle trailing-20D flat anchor reference line
+                let refY = mapY(localRef)
                 var refPath = Path()
                 refPath.move(to: CGPoint(x: 0, y: refY))
                 refPath.addLine(to: CGPoint(x: canvasSize.width, y: refY))
-                context.stroke(refPath, with: .color(localPalette.accentGold.opacity(0.6)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                context.stroke(
+                    refPath,
+                    with: .color(localPalette.hairlineStrong.opacity(0.65)),
+                    style: StrokeStyle(lineWidth: 0.8, dash: [2, 3])
+                )
 
                 var line = Path()
                 var fill = Path()
@@ -2372,13 +2560,11 @@ private struct DetailScrubSparklineCanvas: View {
                 pts.reserveCapacity(localValues.count)
 
                 for (idx, val) in localValues.enumerated() {
-                    let x = (CGFloat(idx) / CGFloat(localValues.count - 1)) * canvasSize.width
-                    let y = padY + (1.0 - CGFloat((val - lo) / span)) * usableH
-                    let pt = CGPoint(x: x, y: y)
+                    let pt = CGPoint(x: mapX(idx), y: mapY(val))
                     pts.append(pt)
                     if idx == 0 {
                         line.move(to: pt)
-                        fill.move(to: CGPoint(x: x, y: canvasSize.height))
+                        fill.move(to: CGPoint(x: pt.x, y: canvasSize.height))
                         fill.addLine(to: pt)
                     } else {
                         line.addLine(to: pt)
@@ -2389,16 +2575,54 @@ private struct DetailScrubSparklineCanvas: View {
                 fill.closeSubpath()
 
                 context.fill(fill, with: .color(localStroke.opacity(localPalette.isDark ? 0.18 : 0.12)))
-                context.stroke(line, with: .color(localStroke), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                context.stroke(line, with: .color(localStroke), style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
+
+                // Overlaid 20-Session Rolling Moving Average dashed gold line
+                var maPts: [CGPoint] = []
+                if localMA.count == localValues.count {
+                    var maPath = Path()
+                    maPts.reserveCapacity(localMA.count)
+                    for (idx, maVal) in localMA.enumerated() {
+                        let mpt = CGPoint(x: mapX(idx), y: mapY(maVal))
+                        maPts.append(mpt)
+                        if idx == 0 {
+                            maPath.move(to: mpt)
+                        } else {
+                            maPath.addLine(to: mpt)
+                        }
+                    }
+                    context.stroke(
+                        maPath,
+                        with: .color(localPalette.accentGold.opacity(0.95)),
+                        style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round, dash: [5, 3])
+                    )
+                }
 
                 if let active = localScrub, pts.indices.contains(active) {
                     let pt = pts[active]
                     var vLine = Path()
                     vLine.move(to: CGPoint(x: pt.x, y: 0))
                     vLine.addLine(to: CGPoint(x: pt.x, y: canvasSize.height))
-                    context.stroke(vLine, with: .color(localPalette.accentGold), style: StrokeStyle(lineWidth: 1.2, dash: [3, 3]))
+                    context.stroke(vLine, with: .color(localPalette.accentGold.opacity(0.75)), style: StrokeStyle(lineWidth: 1.1, dash: [3, 3]))
+
+                    if maPts.indices.contains(active) {
+                        let mpt = maPts[active]
+                        var spreadLine = Path()
+                        spreadLine.move(to: mpt)
+                        spreadLine.addLine(to: pt)
+                        context.stroke(spreadLine, with: .color(localPalette.accentGold), style: StrokeStyle(lineWidth: 2.0))
+
+                        let maDot = CGRect(x: mpt.x - 3.5, y: mpt.y - 3.5, width: 7, height: 7)
+                        context.fill(Path(ellipseIn: maDot), with: .color(localPalette.card))
+                        context.stroke(Path(ellipseIn: maDot), with: .color(localPalette.accentGold), style: StrokeStyle(lineWidth: 1.8))
+                    }
+
                     context.fill(Path(ellipseIn: CGRect(x: pt.x - 4.5, y: pt.y - 4.5, width: 9, height: 9)), with: .color(localPalette.accentGold))
                 } else if let last = pts.last {
+                    if let lastMA = maPts.last {
+                        let maEndDot = CGRect(x: lastMA.x - 2.6, y: lastMA.y - 2.6, width: 5.2, height: 5.2)
+                        context.fill(Path(ellipseIn: maEndDot), with: .color(localPalette.accentGold))
+                    }
                     context.fill(Path(ellipseIn: CGRect(x: last.x - 3.5, y: last.y - 3.5, width: 7, height: 7)), with: .color(localStroke))
                 }
             }

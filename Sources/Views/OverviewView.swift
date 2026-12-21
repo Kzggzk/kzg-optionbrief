@@ -2,12 +2,57 @@ import SwiftUI
 
 @MainActor
 public struct OverviewView: View {
+    private enum SessionComparisonMode: String, CaseIterable, Sendable {
+        case priorSession
+        case avg20D
+        case off
+
+        var next: SessionComparisonMode {
+            switch self {
+            case .priorSession: return .avg20D
+            case .avg20D: return .off
+            case .off: return .priorSession
+            }
+        }
+
+        func title(isChinese: Bool) -> String {
+            switch self {
+            case .priorSession:
+                return isChinese ? "对比前日" : "vs Prior Session"
+            case .avg20D:
+                return isChinese ? "对比20日均" : "vs 20D Avg"
+            case .off:
+                return isChinese ? "对比: 关" : "Compare: Off"
+            }
+        }
+
+        var symbolName: String {
+            switch self {
+            case .priorSession: return "arrow.left.arrow.right"
+            case .avg20D: return "chart.line.uptrend.xyaxis"
+            case .off: return "eye.slash"
+            }
+        }
+    }
+
+    private struct SessionComparisonDeltas: Sendable {
+        let anchorTag: String
+        let volumeDeltaPct: Double
+        let premiumDeltaBillions: Double
+        let cpDelta: Double
+        let indexShareDeltaPt: Double
+        let etfShareDeltaPt: Double
+        let stockShareDeltaPt: Double
+    }
+
     @ObservedObject public var viewModel: OptionBriefViewModel
 
     @Environment(\.optionPalette) private var palette
     @Environment(\.appLanguage) private var language
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var comparisonMode: SessionComparisonMode = .priorSession
 
     public init(viewModel: OptionBriefViewModel) {
         self.viewModel = viewModel
@@ -286,6 +331,7 @@ public struct OverviewView: View {
                     .foregroundStyle(offset == tickFractions.count - 1 ? palette.inkPrimary : palette.inkMuted)
                     .monospacedDigit()
                     .lineLimit(1)
+                    .minimumScaleFactor(0.84)
                 if offset < tickFractions.count - 1 {
                     Spacer(minLength: 4)
                 }
@@ -427,7 +473,7 @@ public struct OverviewView: View {
         }
     }
 
-    // MARK: - Section 2: 8-Metric Ribbon (2-col iPhone / 4-col iPad)
+    // MARK: - Section 2: 8-Metric Ribbon (2-col iPhone / 4-col iPad) + v1.01 Session Comparison Ghost Overlay
 
     private var eightMetricRibbon: some View {
         let columns = Array(
@@ -435,109 +481,219 @@ public struct OverviewView: View {
             count: isRegular ? 4 : 2
         )
 
+        let deltas = activeComparisonDeltas
         let volFormatted = OptionAnalyticsEngine.safeFormatVolumeTenK(snapshot.totalVolumeTenK, isChinese: isChinese)
-        let volDeltaFormatted = OptionAnalyticsEngine.safeFormatPct(snapshot.volumeVsPrevPct)
+        let volDeltaPrevFormatted = OptionAnalyticsEngine.safeFormatPct(snapshot.volumeVsPrevPct)
+        let volDelta20DFormatted = OptionAnalyticsEngine.safeFormatPct(snapshot.volumeVs20DPct)
+        let volSubtitle: String = {
+            if comparisonMode == .avg20D {
+                return "\(L10n.CommonText.vs20D(language)) \(volDelta20DFormatted)"
+            }
+            return "\(L10n.CommonText.vsPrev(language)) \(volDeltaPrevFormatted)"
+        }()
+        let volSubtitlePositive = (comparisonMode == .avg20D ? snapshot.volumeVs20DPct : snapshot.volumeVsPrevPct) >= 0
+
         let premFormatted = OptionAnalyticsEngine.safeFormatPremium(billions: snapshot.totalPremiumBillions)
         let cpFormatted = OptionAnalyticsEngine.safeFormatCP(snapshot.overallCPRatio)
         let rowsFormatted = Self.formatIntegerWithCommas(snapshot.validRowsCount)
         let premPerContractFormatted = OptionAnalyticsEngine.safeFormatCurrency(snapshot.premiumPerContract, decimals: 0)
 
-        return LazyVGrid(columns: columns, spacing: 10) {
-            // 1. Current Day (Inverted dark ink anchor tile in Light mode)
-            Button {
-                viewModel.openCalendar()
-            } label: {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(L10n.OverviewText.currentDay(language))
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                HStack(spacing: 5) {
+                    Text(L10n.t("当日结构指标", "SESSION METRICS", language))
                         .font(OptionTypography.eyebrow)
-                        .foregroundStyle(palette.isDark ? palette.inkSecondary : palette.heroInkMuted)
+                        .tracking(isChinese ? 0.3 : 0.75)
+                        .foregroundStyle(palette.inkSecondary)
                         .lineLimit(1)
 
-                    Text(snapshot.dateISO)
-                        .font(.system(size: 18, weight: .bold, design: .monospaced))
-                        .foregroundStyle(palette.isDark ? palette.inkPrimary : palette.heroInkText)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-
-                    Text("\(rowsFormatted) \(L10n.OverviewText.validRows(language))")
-                        .font(OptionTypography.monoMicro)
-                        .foregroundStyle(palette.isDark ? palette.inkMuted : palette.heroInkMuted)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                    if let deltas {
+                        Text("· vs \(deltas.anchorTag)")
+                            .font(OptionTypography.monoMicro)
+                            .foregroundStyle(palette.isDark ? palette.accentGold : palette.accentGoldSoft)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
                 }
-                .editorialCard(
-                    accent: palette.isDark ? .gold : .none,
-                    padding: 12,
-                    isInvertedHero: palette.isDark == false
+
+                Spacer(minLength: 4)
+
+                Button {
+                    HapticsManager.shared.playFilterToggle()
+                    withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : OptionTheme.snappySpring) {
+                        comparisonMode = comparisonMode.next
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: comparisonMode.symbolName)
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(comparisonMode.title(isChinese: isChinese))
+                            .font(.system(size: 11, weight: .semibold, design: .default))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .opacity(0.75)
+                    }
+                    .foregroundStyle(
+                        comparisonMode == .off
+                            ? palette.inkSecondary
+                            : (palette.isDark ? palette.accentGold : palette.accentGoldSoft)
+                    )
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5.5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(
+                                comparisonMode == .off
+                                    ? palette.surfaceElevated
+                                    : palette.accentGold.opacity(palette.isDark ? 0.16 : 0.12)
+                            )
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(
+                                comparisonMode == .off ? palette.hairlineStrong : palette.goldHairline,
+                                lineWidth: 0.9
+                            )
+                    )
+                    .frame(minHeight: OptionTheme.minHitTarget)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("overview_compare_mode_btn")
+                .accessibilityLabel(L10n.t("切换对比基线", "Switch comparison baseline", language))
+                .accessibilityValue(comparisonMode.title(isChinese: isChinese))
+            }
+
+            LazyVGrid(columns: columns, spacing: 10) {
+                // 1. Current Day (Inverted dark ink anchor tile in Light mode)
+                Button {
+                    viewModel.openCalendar()
+                } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(alignment: .center, spacing: 4) {
+                            Text(L10n.OverviewText.currentDay(language))
+                                .font(OptionTypography.eyebrow)
+                                .foregroundStyle(palette.isDark ? palette.inkSecondary : palette.heroInkMuted)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+
+                            if let deltas {
+                                Spacer(minLength: 2)
+                                Text("vs \(deltas.anchorTag)")
+                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(Color(hex: 0xD8A84E))
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                            .fill(Color(hex: 0xD8A84E, alpha: 0.16))
+                                    )
+                            }
+                        }
+
+                        Text(snapshot.dateISO)
+                            .font(.system(size: 18, weight: .bold, design: .monospaced))
+                            .foregroundStyle(palette.isDark ? palette.inkPrimary : palette.heroInkText)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+
+                        Text("\(rowsFormatted) \(L10n.OverviewText.validRows(language))")
+                            .font(OptionTypography.monoMicro)
+                            .foregroundStyle(palette.isDark ? palette.inkMuted : palette.heroInkMuted)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .editorialCard(
+                        accent: palette.isDark ? .gold : .none,
+                        padding: 12,
+                        isInvertedHero: palette.isDark == false
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("overview_kpi_current_day")
+
+                // 2. Total Option Volume
+                kpiRibbonTile(
+                    label: L10n.OverviewText.totalOptionVolume(language),
+                    value: volFormatted,
+                    subtitle: volSubtitle,
+                    subtitleColor: volSubtitlePositive ? palette.positiveEmerald : palette.bearishCobalt,
+                    accent: .gold,
+                    deltaText: deltas.map { OptionAnalyticsEngine.safeFormatPct($0.volumeDeltaPct) },
+                    deltaColor: deltas.map { $0.volumeDeltaPct >= 0 ? palette.positiveEmerald : palette.bearishCobalt }
+                )
+
+                // 3. Premium Notional
+                kpiRibbonTile(
+                    label: L10n.OverviewText.premiumNotional(language),
+                    value: premFormatted,
+                    subtitle: "\(premPerContractFormatted) / \(L10n.t("张", "contract", language))",
+                    subtitleColor: palette.inkMuted,
+                    accent: .none,
+                    deltaText: deltas.map { Self.formatSignedPremiumDelta($0.premiumDeltaBillions) },
+                    deltaColor: deltas.map { $0.premiumDeltaBillions >= 0 ? palette.positiveEmerald : palette.bearishCobalt }
+                )
+
+                // 4. Call / Put Volume
+                kpiRibbonTile(
+                    label: L10n.OverviewText.callPutVolume(language),
+                    value: cpFormatted,
+                    subtitle: "Call / Put",
+                    subtitleColor: HeatColorScale.cpRatioAccent(cpRatio: snapshot.overallCPRatio, palette: palette),
+                    accent: .none,
+                    deltaText: deltas.map { Self.formatSignedCPDelta($0.cpDelta) },
+                    deltaColor: deltas.map { Self.cpDeltaColor($0.cpDelta, palette: palette) }
+                )
+
+                // 5. Index Lane
+                kpiRibbonTile(
+                    label: L10n.OverviewText.indexLane(language),
+                    value: OptionAnalyticsEngine.safeFormatPct(snapshot.indexLane.sharePct, showPlus: false),
+                    subtitle: "CP \(OptionAnalyticsEngine.safeFormatCP(snapshot.indexLane.cpRatio)) · \(OptionAnalyticsEngine.safeFormatPremium(billions: snapshot.indexLane.premiumBillions))",
+                    subtitleColor: palette.inkMuted,
+                    accent: .cobalt,
+                    deltaText: deltas.map { Self.formatSignedPointDelta($0.indexShareDeltaPt) },
+                    deltaColor: deltas.map { Self.shareDeltaColor($0.indexShareDeltaPt, palette: palette) }
+                )
+
+                // 6. ETF Lane
+                kpiRibbonTile(
+                    label: L10n.OverviewText.etfLane(language),
+                    value: OptionAnalyticsEngine.safeFormatPct(snapshot.etfLane.sharePct, showPlus: false),
+                    subtitle: "CP \(OptionAnalyticsEngine.safeFormatCP(snapshot.etfLane.cpRatio)) · \(OptionAnalyticsEngine.safeFormatPremium(billions: snapshot.etfLane.premiumBillions))",
+                    subtitleColor: palette.inkMuted,
+                    accent: .cobalt,
+                    deltaText: deltas.map { Self.formatSignedPointDelta($0.etfShareDeltaPt) },
+                    deltaColor: deltas.map { Self.shareDeltaColor($0.etfShareDeltaPt, palette: palette) }
+                )
+
+                // 7. Single Stock Lane
+                kpiRibbonTile(
+                    label: L10n.OverviewText.singleStockLane(language),
+                    value: OptionAnalyticsEngine.safeFormatPct(snapshot.stockLane.sharePct, showPlus: false),
+                    subtitle: "CP \(OptionAnalyticsEngine.safeFormatCP(snapshot.stockLane.cpRatio)) · \(OptionAnalyticsEngine.safeFormatPremium(billions: snapshot.stockLane.premiumBillions))",
+                    subtitleColor: palette.inkMuted,
+                    accent: .terracotta,
+                    deltaText: deltas.map { Self.formatSignedPointDelta($0.stockShareDeltaPt) },
+                    deltaColor: deltas.map { Self.shareDeltaColor($0.stockShareDeltaPt, palette: palette) }
+                )
+
+                // 8. Data Version
+                kpiRibbonTile(
+                    label: L10n.OverviewText.dataVersion(language),
+                    value: rowsFormatted,
+                    subtitle: snapshot.dataVersionLabel,
+                    subtitleColor: palette.inkMuted,
+                    accent: .none
                 )
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("overview_kpi_current_day")
-
-            // 2. Total Option Volume
-            kpiRibbonTile(
-                label: L10n.OverviewText.totalOptionVolume(language),
-                value: volFormatted,
-                subtitle: "\(L10n.CommonText.vsPrev(language)) \(volDeltaFormatted)",
-                subtitleColor: snapshot.volumeVsPrevPct >= 0 ? palette.positiveEmerald : palette.bearishCobalt,
-                accent: .gold
-            )
-
-            // 3. Premium Notional
-            kpiRibbonTile(
-                label: L10n.OverviewText.premiumNotional(language),
-                value: premFormatted,
-                subtitle: "\(premPerContractFormatted) / \(L10n.t("张", "contract", language))",
-                subtitleColor: palette.inkMuted,
-                accent: .none
-            )
-
-            // 4. Call / Put Volume
-            kpiRibbonTile(
-                label: L10n.OverviewText.callPutVolume(language),
-                value: cpFormatted,
-                subtitle: "Call / Put",
-                subtitleColor: HeatColorScale.cpRatioAccent(cpRatio: snapshot.overallCPRatio, palette: palette),
-                accent: .none
-            )
-
-            // 5. Index Lane
-            kpiRibbonTile(
-                label: L10n.OverviewText.indexLane(language),
-                value: OptionAnalyticsEngine.safeFormatPct(snapshot.indexLane.sharePct, showPlus: false),
-                subtitle: "CP \(OptionAnalyticsEngine.safeFormatCP(snapshot.indexLane.cpRatio)) · \(OptionAnalyticsEngine.safeFormatPremium(billions: snapshot.indexLane.premiumBillions))",
-                subtitleColor: palette.inkMuted,
-                accent: .cobalt
-            )
-
-            // 6. ETF Lane
-            kpiRibbonTile(
-                label: L10n.OverviewText.etfLane(language),
-                value: OptionAnalyticsEngine.safeFormatPct(snapshot.etfLane.sharePct, showPlus: false),
-                subtitle: "CP \(OptionAnalyticsEngine.safeFormatCP(snapshot.etfLane.cpRatio)) · \(OptionAnalyticsEngine.safeFormatPremium(billions: snapshot.etfLane.premiumBillions))",
-                subtitleColor: palette.inkMuted,
-                accent: .cobalt
-            )
-
-            // 7. Single Stock Lane
-            kpiRibbonTile(
-                label: L10n.OverviewText.singleStockLane(language),
-                value: OptionAnalyticsEngine.safeFormatPct(snapshot.stockLane.sharePct, showPlus: false),
-                subtitle: "CP \(OptionAnalyticsEngine.safeFormatCP(snapshot.stockLane.cpRatio)) · \(OptionAnalyticsEngine.safeFormatPremium(billions: snapshot.stockLane.premiumBillions))",
-                subtitleColor: palette.inkMuted,
-                accent: .terracotta
-            )
-
-            // 8. Data Version
-            kpiRibbonTile(
-                label: L10n.OverviewText.dataVersion(language),
-                value: rowsFormatted,
-                subtitle: snapshot.dataVersionLabel,
-                subtitleColor: palette.inkMuted,
-                accent: .none
-            )
         }
     }
 
@@ -546,14 +702,23 @@ public struct OverviewView: View {
         value: String,
         subtitle: String,
         subtitleColor: Color,
-        accent: EditorialAccentBarStyle
+        accent: EditorialAccentBarStyle,
+        deltaText: String? = nil,
+        deltaColor: Color? = nil
     ) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(label)
-                .font(OptionTypography.eyebrow)
-                .foregroundStyle(palette.inkSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
+            HStack(alignment: .center, spacing: 4) {
+                Text(label)
+                    .font(OptionTypography.eyebrow)
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.76)
+
+                if let deltaText, let deltaColor {
+                    Spacer(minLength: 2)
+                    ghostDeltaBadge(deltaText, color: deltaColor)
+                }
+            }
 
             Text(value)
                 .font(.system(size: 19, weight: .bold, design: .monospaced))
@@ -570,6 +735,25 @@ public struct OverviewView: View {
                 .minimumScaleFactor(0.82)
         }
         .editorialCard(accent: accent, padding: 12)
+    }
+
+    private func ghostDeltaBadge(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+            .foregroundStyle(color)
+            .monospacedDigit()
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .fill(color.opacity(palette.isDark ? 0.16 : 0.11))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .strokeBorder(color.opacity(palette.isDark ? 0.34 : 0.28), lineWidth: 0.75)
+            )
     }
 
     // MARK: - Section 3: Session Tape Hero + 6 KPI Tiles
@@ -1405,8 +1589,9 @@ public struct OverviewView: View {
                 Button {
                     viewModel.openChangelog()
                 } label: {
-                    EditorialBadge("v1.00", tone: .gold, isMonospaced: true)
+                    EditorialBadge(footerVersionBadgeText, tone: .gold, isMonospaced: true)
                         .frame(minHeight: OptionTheme.minHitTarget)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("overview_changelog_btn")
@@ -1421,6 +1606,53 @@ public struct OverviewView: View {
     }
 
     // MARK: - Pure Derived Helpers
+
+    private var footerVersionBadgeText: String {
+        let raw = (viewModel.changelog.first?.version ?? "1.03")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard raw.isEmpty == false else { return "v1.03" }
+        return raw.lowercased().hasPrefix("v") ? raw : "v\(raw)"
+    }
+
+    private var activeComparisonDeltas: SessionComparisonDeltas? {
+        switch comparisonMode {
+        case .off:
+            return nil
+
+        case .priorSession:
+            let history = viewModel.historyUpToSelectedDate
+            guard history.count >= 2 else { return nil }
+            let prior = history[history.count - 2]
+            return SessionComparisonDeltas(
+                anchorTag: Self.mmddLabel(prior.dateISO),
+                volumeDeltaPct: OptionAnalyticsEngine.finite(snapshot.volumeVsPrevPct),
+                premiumDeltaBillions: OptionAnalyticsEngine.finite(snapshot.totalPremiumBillions - prior.premiumBillions),
+                cpDelta: OptionAnalyticsEngine.finite(snapshot.overallCPRatio - prior.cpRatio),
+                indexShareDeltaPt: OptionAnalyticsEngine.finite(snapshot.indexLane.sharePct - prior.indexSharePct),
+                etfShareDeltaPt: OptionAnalyticsEngine.finite(snapshot.etfLane.sharePct - prior.etfSharePct),
+                stockShareDeltaPt: OptionAnalyticsEngine.finite(snapshot.stockLane.sharePct - prior.stockSharePct)
+            )
+
+        case .avg20D:
+            let history = viewModel.historyUpToSelectedDate
+            let trailing = history.count > 1 ? Array(history.dropLast().suffix(20)) : history
+            guard trailing.isEmpty == false else { return nil }
+            let meanPrem = Self.finiteMean(trailing.map(\.premiumBillions))
+            let meanCP = Self.finiteMean(trailing.map(\.cpRatio))
+            let meanIndex = Self.finiteMean(trailing.map(\.indexSharePct))
+            let meanETF = Self.finiteMean(trailing.map(\.etfSharePct))
+            let meanStock = Self.finiteMean(trailing.map(\.stockSharePct))
+            return SessionComparisonDeltas(
+                anchorTag: isChinese ? "20日均" : "20D",
+                volumeDeltaPct: OptionAnalyticsEngine.finite(snapshot.volumeVs20DPct),
+                premiumDeltaBillions: OptionAnalyticsEngine.finite(snapshot.totalPremiumBillions - meanPrem),
+                cpDelta: OptionAnalyticsEngine.finite(snapshot.overallCPRatio - meanCP),
+                indexShareDeltaPt: OptionAnalyticsEngine.finite(snapshot.indexLane.sharePct - meanIndex),
+                etfShareDeltaPt: OptionAnalyticsEngine.finite(snapshot.etfLane.sharePct - meanETF),
+                stockShareDeltaPt: OptionAnalyticsEngine.finite(snapshot.stockLane.sharePct - meanStock)
+            )
+        }
+    }
 
     private func compute28DHighSession() -> CrossDaySessionPoint {
         let slice = Array(viewModel.historyUpToSelectedDate.suffix(28))
@@ -1463,6 +1695,48 @@ public struct OverviewView: View {
         return result.isEmpty ? ["SPY", "QQQ", "RIOT"] : result
     }
 
+    private static func finiteMean(_ values: [Double]) -> Double {
+        let valid = values.filter { $0.isFinite }
+        guard valid.isEmpty == false else { return 0.0 }
+        return valid.reduce(0.0, +) / Double(valid.count)
+    }
+
+    private static func formatSignedPremiumDelta(_ billions: Double) -> String {
+        let safe = OptionAnalyticsEngine.finite(billions)
+        let sign = safe >= 0.0 ? "+" : "-"
+        let absVal = abs(safe)
+        if absVal >= 0.1 {
+            return String(format: "%@$%.1fB", sign, absVal)
+        }
+        return String(format: "%@$%.0fM", sign, absVal * 1000.0)
+    }
+
+    private static func formatSignedCPDelta(_ delta: Double) -> String {
+        let safe = OptionAnalyticsEngine.finite(delta)
+        let sign = safe >= 0.0 ? "+" : "-"
+        return String(format: "%@%.2f CP", sign, abs(safe))
+    }
+
+    private static func formatSignedPointDelta(_ deltaPt: Double) -> String {
+        let safe = OptionAnalyticsEngine.finite(deltaPt)
+        let sign = safe >= 0.0 ? "+" : "-"
+        return String(format: "%@%.1fpt", sign, abs(safe))
+    }
+
+    private static func cpDeltaColor(_ delta: Double, palette: OptionPalette) -> Color {
+        let safe = OptionAnalyticsEngine.finite(delta)
+        if safe >= 0.03 { return palette.bullishTerracotta }
+        if safe <= -0.03 { return palette.bearishCobalt }
+        return palette.isDark ? palette.accentGold : palette.accentGoldSoft
+    }
+
+    private static func shareDeltaColor(_ deltaPt: Double, palette: OptionPalette) -> Color {
+        let safe = OptionAnalyticsEngine.finite(deltaPt)
+        if safe >= 0.15 { return palette.positiveEmerald }
+        if safe <= -0.15 { return palette.bearishCobalt }
+        return palette.inkMuted
+    }
+
     private static func slashDate(_ iso: String) -> String {
         iso.replacingOccurrences(of: "-", with: "/")
     }
@@ -1482,7 +1756,7 @@ public struct OverviewView: View {
         }
         let yy = year % 100
         if isChinese {
-            return month == 1 ? String(format: "%02d年1月", yy) : "\(month)月"
+            return String(format: "%02d年%d月", yy, month)
         }
         return String(format: "%02d/%02d", yy, month)
     }

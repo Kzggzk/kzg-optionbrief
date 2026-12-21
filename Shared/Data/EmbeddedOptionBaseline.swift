@@ -428,6 +428,61 @@ public enum EmbeddedOptionBaseline: Sendable {
     public static func defaultChangelog() -> [OptionChangelogEntry] {
         [
             OptionChangelogEntry(
+                id: "v1.03",
+                version: "1.03",
+                dateISO: "2026-12-20",
+                titleEN: "Rotation Velocity Trails & Symbol Lens 2.0",
+                titleZH: "四象限速度轨迹与标的透视 2.0",
+                highlightsEN: [
+                    "3-session rotation velocity trails and lane-weighted centroids (Index, ETF, Single Stock) overlaid directly on the 4-quadrant scatter canvas.",
+                    "1x / 2x core-cluster scatter zoom toggle to inspect tightly packed rotation movers with surgical clarity.",
+                    "Symbol Lens 2.0 lane peer relative rank card with volume rank and 4 percentile bars (Volume, CP Tilt, LEAP Tilt, Lot Size).",
+                    "20-session rolling moving average overlay on the 60D volume sparkline with live scrub delta."
+                ],
+                highlightsZH: [
+                    "四象限轮动散点图新增 3 日速度轨迹与指数/ETF/个股通道加权质心标记，直观呈现资金迁移方向。",
+                    "新增 1× / 2× 核心聚集区缩放开关，清晰检视高密度轮动标的分布。",
+                    "标的透视 2.0 上线同通道百分位卡片，展示通道排名与量能、CP、LEAP、单笔规模四维百分位条。",
+                    "60 日成交量折线叠加 20 日移动均线虚线参考，滑动检视实时偏离幅度。"
+                ]
+            ),
+            OptionChangelogEntry(
+                id: "v1.02",
+                version: "1.02",
+                dateISO: "2026-12-20",
+                titleEN: "Options Flow Intelligence & Smart Presets",
+                titleZH: "期权资金流智能摘要与一键快筛",
+                highlightsEN: [
+                    "Live Flow Intelligence summary strip recalculating filtered notional, net bull-bear dollar delta, sweep share %, and average ticket size on every filter change.",
+                    "One-tap smart preset pills for Institutional Blocks ($5M+), Aggressive Sweeps, 0DTE Scalps, and LEAP Flow with live counts.",
+                    "Refined 15-tag strategy structure matrix and daily report lane pill bar with zero right-edge clipping on compact iPhone displays."
+                ],
+                highlightsZH: [
+                    "资金流视角上线实时智能摘要条，随筛选条件即时重算过滤名义权利金、多空净差额、扫单占比与均单规模。",
+                    "新增机构大单、扫单异动、0DTE 末日与 LEAP 远期一键快筛胶囊，实时显示命中笔数。",
+                    "优化 15 类策略结构矩阵与日报通道胶囊排版，小屏 iPhone 零裁切呈现。"
+                ]
+            ),
+            OptionChangelogEntry(
+                id: "v1.01",
+                version: "1.01",
+                dateISO: "2026-12-20",
+                titleEN: "Precision Charting, Session Compare & Visual Polish",
+                titleZH: "精密图表升级、会话对比与像素级打磨",
+                highlightsEN: [
+                    "Light Ivory status bar contrast overhaul placing the dark masthead below the safe area, plus zero-truncation EN masthead fitting.",
+                    "Overview KPI comparison toggle (vs Prior Session / vs 20D Avg) and year-prefixed ZH 576-session timeline axis labels.",
+                    "Cumulative Intraday % dual-curve mode (Today vs 20D Avg) and Cross-Day 3-lens switcher (Vol & Prem with 20D MA, CP Drift, Stock Share).",
+                    "Fixed Intraday O/M/C card clipping, 13-slot timeline wrapping, Option Chain CTA truncation, Export PNG legend spacing, and iOS 26 calendar sheet accessibility."
+                ],
+                highlightsZH: [
+                    "优化浅色象牙白模式下状态栏对比度与英文报头自适应排版，杜绝顶部文字发灰或省略号截断。",
+                    "总览 KPI 新增较前日 / 较 20 日均对比切换，576 日时间轴中文刻度补全年份前缀。",
+                    "日内视角新增累计成交占比双曲线模式，跨日趋势升级三视角切换（量价+20日均线、CP 偏向、个股权重）。",
+                    "修复日内三段卡片、时间轴换行、期权链按钮截断、导出 PNG 图例重叠，并加固 iOS 26 日历弹窗无障碍访问。"
+                ]
+            ),
+            OptionChangelogEntry(
                 id: "v1.00",
                 version: "1.00",
                 dateISO: "2026-12-20",

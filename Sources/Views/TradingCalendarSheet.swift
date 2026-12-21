@@ -11,8 +11,7 @@ public struct TradingCalendarSheet: View {
 
     @ObservedObject public var viewModel: OptionBriefViewModel
 
-    @Environment(\.optionPalette) private var palette
-    @Environment(\.appLanguage) private var language
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -26,6 +25,14 @@ public struct TradingCalendarSheet: View {
         let parsed = Self.parseYearMonthDay(viewModel.selectedDateISO)
         _displayedYear = State(initialValue: parsed.year)
         _displayedMonth = State(initialValue: parsed.month)
+    }
+
+    private var palette: OptionPalette {
+        OptionPalette.resolved(mode: viewModel.themeMode, systemScheme: colorScheme)
+    }
+
+    private var language: AppLanguage {
+        viewModel.language
     }
 
     private var isChinese: Bool {
@@ -76,10 +83,7 @@ public struct TradingCalendarSheet: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            headerBar
-            HairlineDivider(axis: .horizontal)
-
+        NavigationStack {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 14) {
                     threeCellSummaryCard
@@ -95,93 +99,46 @@ public struct TradingCalendarSheet: View {
                         chronologicalListView
                     }
                 }
-                .padding(.horizontal, 16)
+                .accessibilityElement(children: .contain)
+                .padding(.horizontal, horizontalSizeClass == .regular ? 20 : 16)
                 .padding(.top, 14)
                 .padding(.bottom, 28)
             }
-        }
-        .background(palette.canvas.ignoresSafeArea())
-        .accessibilityIdentifier("trading_calendar_sheet")
-    }
-
-    // MARK: - Header Bar (Close / Title / Latest)
-
-    private var headerBar: some View {
-        HStack(alignment: .center, spacing: 10) {
-            Button {
-                viewModel.dismissActiveSheet()
-            } label: {
-                Text(L10n.CommonText.close(language))
-                    .font(OptionTypography.bodyMedium)
-                    .foregroundStyle(palette.inkPrimary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(palette.card)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(palette.hairlineStrong, lineWidth: 1)
-                    )
-                    .frame(minHeight: OptionTheme.minHitTarget)
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("calendar_close_btn")
-
-            Spacer(minLength: 4)
-
-            VStack(spacing: 2) {
-                Text(L10n.t("交易日导航", "TRADING-DAY NAVIGATOR", language))
-                    .font(.system(size: 10, weight: .semibold, design: .default))
-                    .tracking(isChinese ? 0.4 : 0.8)
-                    .foregroundStyle(palette.isDark ? palette.accentGold : palette.accentGoldSoft)
-
-                Text(L10n.t("选择交易日", "Choose Trading Day", language))
-                    .font(OptionTypography.sheetTitle)
-                    .foregroundStyle(palette.inkPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.84)
-            }
-
-            Spacer(minLength: 4)
-
-            Button {
-                viewModel.jumpToLatestSession()
-                let parsed = Self.parseYearMonthDay(viewModel.selectedDateISO)
-                withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : OptionTheme.snappySpring) {
-                    displayedYear = parsed.year
-                    displayedMonth = parsed.month
-                }
-            } label: {
-                Text(L10n.OverviewText.backToLatest(language))
+            .background(palette.canvas)
+            .navigationTitle(L10n.t("选择交易日", "Choose Trading Day", language))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(L10n.OverviewText.backToLatest(language)) {
+                        viewModel.jumpToLatestSession()
+                        let parsed = Self.parseYearMonthDay(viewModel.selectedDateISO)
+                        withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : OptionTheme.snappySpring) {
+                            displayedYear = parsed.year
+                            displayedMonth = parsed.month
+                        }
+                    }
                     .font(OptionTypography.bodyMedium)
                     .foregroundStyle(
                         viewModel.isViewingLatestSession
                             ? palette.inkMuted
                             : (palette.isDark ? palette.accentGold : palette.accentGoldSoft)
                     )
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(palette.card)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(
-                                viewModel.isViewingLatestSession ? palette.hairline : palette.goldHairline,
-                                lineWidth: 1
-                            )
-                    )
-                    .frame(minHeight: OptionTheme.minHitTarget)
+                    .accessibilityIdentifier("calendar_latest_btn")
+                }
+
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(L10n.CommonText.close(language)) {
+                        viewModel.dismissActiveSheet()
+                    }
+                    .font(OptionTypography.cardTitle)
+                    .foregroundStyle(palette.accentGold)
+                    .accessibilityIdentifier("calendar_close_btn")
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("calendar_latest_btn")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(palette.card)
+        .optionTheme(mode: viewModel.themeMode, systemScheme: colorScheme)
+        .appLanguage(viewModel.language)
+        .accessibilityIdentifier("trading_calendar_sheet")
     }
 
     // MARK: - 3-Cell Summary Strip (Selected Date / Month Sessions / Month Volume)
@@ -210,6 +167,7 @@ public struct TradingCalendarSheet: View {
             )
         }
         .editorialCard(accent: .none, padding: 12)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("calendar_summary_strip")
     }
 
@@ -258,6 +216,7 @@ public struct TradingCalendarSheet: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: 1)
         )
+        .accessibilityElement(children: .contain)
     }
 
     private func modeSegmentButton(
@@ -458,6 +417,7 @@ public struct TradingCalendarSheet: View {
             }
         }
         .editorialCard(accent: .gold, padding: 12)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("calendar_selected_snapshot_card")
     }
 
@@ -564,6 +524,7 @@ public struct TradingCalendarSheet: View {
                                 .fill(palette.accentGold)
                         )
                         .frame(minHeight: OptionTheme.minHitTarget)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("calendar_confirm_btn")
@@ -571,6 +532,7 @@ public struct TradingCalendarSheet: View {
             .padding(.top, 4)
         }
         .editorialCard(accent: .none, padding: 12)
+        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder

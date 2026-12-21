@@ -112,10 +112,21 @@ public struct DailyReportView: View {
     private var digestHeaderRow: some View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(L10n.t("市场速览与实时筛选", "MARKET DIGEST", lang))
-                    .font(OptionTypography.eyebrow)
-                    .tracking(isChinese ? 0.2 : 0.8)
-                    .foregroundStyle(palette.isDark ? palette.accentGold : palette.accentGoldSoft)
+                HStack(spacing: 6) {
+                    Text(L10n.t("市场速览与实时筛选", "MARKET DIGEST", lang))
+                        .font(OptionTypography.eyebrow)
+                        .tracking(isChinese ? 0.2 : 0.8)
+                        .foregroundStyle(palette.isDark ? palette.accentGold : palette.accentGoldSoft)
+                        .lineLimit(1)
+
+                    EditorialBadge(
+                        "\(totalFilteredCount)/\(snapshot.allRankedRows.count)",
+                        tone: hasActiveReportFilters ? .gold : .neutral,
+                        isMonospaced: true
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityIdentifier("report_filtered_count_badge")
+                }
 
                 Text(L10n.t("日报摘录 · \(snapshot.dateISO)", "Market Digest · \(snapshot.dateISO)", lang))
                     .font(OptionTypography.sectionTitle)
@@ -153,6 +164,7 @@ public struct DailyReportView: View {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(palette.accentGold)
                 )
+                .fixedSize(horizontal: true, vertical: false)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("report_export_btn")
@@ -230,64 +242,56 @@ public struct DailyReportView: View {
     }
 
     private var laneFilterStrip: some View {
-        HStack(spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    laneFilterPill(
-                        title: L10n.t("全部通道", "All", lang),
-                        count: snapshot.allRankedRows.count,
-                        isSelected: viewModel.reportLaneFilter == nil,
-                        identifier: "report_lane_all"
-                    ) {
-                        HapticsManager.shared.playFilterToggle()
-                        withAnimation(snappyAnimation) {
-                            viewModel.reportLaneFilter = nil
-                        }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: isRegularWidth ? 8 : 6) {
+                laneFilterPill(
+                    title: L10n.t("全部", "All", lang),
+                    count: snapshot.allRankedRows.count,
+                    isSelected: viewModel.reportLaneFilter == nil,
+                    identifier: "report_lane_all"
+                ) {
+                    HapticsManager.shared.playFilterToggle()
+                    withAnimation(snappyAnimation) {
+                        viewModel.reportLaneFilter = nil
                     }
+                }
 
-                    laneFilterPill(
-                        title: L10n.t("指数", "Index", lang),
-                        count: snapshot.indexRows.count,
-                        isSelected: viewModel.reportLaneFilter == .index,
-                        identifier: "report_lane_index"
-                    ) {
-                        HapticsManager.shared.playFilterToggle()
-                        withAnimation(snappyAnimation) {
-                            viewModel.reportLaneFilter = (viewModel.reportLaneFilter == .index) ? nil : .index
-                        }
+                laneFilterPill(
+                    title: L10n.t("指数", "Index", lang),
+                    count: snapshot.indexRows.count,
+                    isSelected: viewModel.reportLaneFilter == .index,
+                    identifier: "report_lane_index"
+                ) {
+                    HapticsManager.shared.playFilterToggle()
+                    withAnimation(snappyAnimation) {
+                        viewModel.reportLaneFilter = (viewModel.reportLaneFilter == .index) ? nil : .index
                     }
+                }
 
-                    laneFilterPill(
-                        title: "ETF",
-                        count: snapshot.etfRows.count,
-                        isSelected: viewModel.reportLaneFilter == .etf,
-                        identifier: "report_lane_etf"
-                    ) {
-                        HapticsManager.shared.playFilterToggle()
-                        withAnimation(snappyAnimation) {
-                            viewModel.reportLaneFilter = (viewModel.reportLaneFilter == .etf) ? nil : .etf
-                        }
+                laneFilterPill(
+                    title: "ETF",
+                    count: snapshot.etfRows.count,
+                    isSelected: viewModel.reportLaneFilter == .etf,
+                    identifier: "report_lane_etf"
+                ) {
+                    HapticsManager.shared.playFilterToggle()
+                    withAnimation(snappyAnimation) {
+                        viewModel.reportLaneFilter = (viewModel.reportLaneFilter == .etf) ? nil : .etf
                     }
+                }
 
-                    laneFilterPill(
-                        title: L10n.t("个股", "Stock", lang),
-                        count: snapshot.stockRows.count,
-                        isSelected: viewModel.reportLaneFilter == .singleStock,
-                        identifier: "report_lane_single_stock"
-                    ) {
-                        HapticsManager.shared.playFilterToggle()
-                        withAnimation(snappyAnimation) {
-                            viewModel.reportLaneFilter = (viewModel.reportLaneFilter == .singleStock) ? nil : .singleStock
-                        }
+                laneFilterPill(
+                    title: L10n.t("个股", "Stock", lang),
+                    count: snapshot.stockRows.count,
+                    isSelected: viewModel.reportLaneFilter == .singleStock,
+                    identifier: "report_lane_single_stock"
+                ) {
+                    HapticsManager.shared.playFilterToggle()
+                    withAnimation(snappyAnimation) {
+                        viewModel.reportLaneFilter = (viewModel.reportLaneFilter == .singleStock) ? nil : .singleStock
                     }
                 }
             }
-
-            EditorialBadge(
-                "\(totalFilteredCount)/\(snapshot.allRankedRows.count)",
-                tone: hasActiveReportFilters ? .gold : .neutral,
-                isMonospaced: true
-            )
         }
     }
 
@@ -299,7 +303,7 @@ public struct DailyReportView: View {
         action: @escaping @MainActor () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Text(title)
                     .font(.system(size: 12, weight: isSelected ? .bold : .semibold))
                     .lineLimit(1)
@@ -307,9 +311,10 @@ public struct DailyReportView: View {
                     .font(OptionTypography.monoMicro)
                     .optionTabularDigits()
                     .foregroundStyle(isSelected ? palette.accentGold : palette.inkMuted)
+                    .lineLimit(1)
             }
             .foregroundStyle(isSelected ? palette.heroInkText : palette.inkPrimary)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, isRegularWidth ? 12 : 10)
             .frame(minHeight: 38)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -319,6 +324,7 @@ public struct DailyReportView: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(isSelected ? palette.accentGold : palette.hairline, lineWidth: isSelected ? 1.2 : 1.0)
             )
+            .fixedSize(horizontal: true, vertical: false)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(identifier)
@@ -380,6 +386,10 @@ public struct DailyReportView: View {
                         }
                     }
                 }
+                .padding(.trailing, 24)
+            }
+            .overlay(alignment: .trailing) {
+                trailingScrollGradientCue(fadeColor: palette.card, width: 28, showChevron: true)
             }
         }
     }
@@ -406,6 +416,7 @@ public struct DailyReportView: View {
                         .font(OptionTypography.monoMicro)
                         .optionTabularDigits()
                         .foregroundStyle(isSelected ? palette.accentGold : palette.inkMuted)
+                        .lineLimit(1)
                 }
             }
             .padding(.horizontal, 10)
@@ -418,6 +429,7 @@ public struct DailyReportView: View {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .strokeBorder(isSelected ? palette.accentGold : palette.hairline, lineWidth: 1)
             )
+            .fixedSize(horizontal: true, vertical: false)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(identifier)
@@ -1285,6 +1297,25 @@ public struct DailyReportView: View {
                     }
                 }
             }
+            .overlay(alignment: .trailing) {
+                ZStack(alignment: .topTrailing) {
+                    LinearGradient(
+                        colors: [
+                            palette.card.opacity(0.0),
+                            palette.card.opacity(0.68)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 22)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(palette.inkMuted.opacity(0.85))
+                        .frame(width: 16, height: headerHeight)
+                }
+                .allowsHitTesting(false)
+            }
         }
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
@@ -1769,6 +1800,32 @@ public struct DailyReportView: View {
     }
 
     // MARK: - Helpers
+
+    private func trailingScrollGradientCue(
+        fadeColor: Color,
+        width: CGFloat = 28,
+        showChevron: Bool = true
+    ) -> some View {
+        LinearGradient(
+            colors: [
+                fadeColor.opacity(0.0),
+                fadeColor.opacity(0.76),
+                fadeColor
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+        .frame(width: width)
+        .overlay(alignment: .trailing) {
+            if showChevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(palette.inkMuted.opacity(0.75))
+                    .padding(.trailing, 2)
+            }
+        }
+        .allowsHitTesting(false)
+    }
 
     private func sheetSubheader(title: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {

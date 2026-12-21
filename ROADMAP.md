@@ -6,26 +6,34 @@
 
 ## Release & Iteration Blueprint
 
-### `v1.00` — Visual Constitution, Core Analytics Engine & 6-Lens Monograph Foundation
+### `v1.00` — Visual Constitution, Core Analytics Engine & Complete 6-Lens Foundation (**Delivered — CI Audited**)
 - **Visual System**: Complete `DESIGN.md`, dual-theme `OptionBriefTheme.swift` (Warm Ivory Light `#F6F3EC` × Obsidian Velvet Dark `#0C0F15`), full bilingual ZH/EN localization (`OptionBriefLocalization.swift`), pure UIKit `HapticsManager.swift`, and interactive clickable HTML Live Preview (`OptionBrief_Live_Preview.html`).
 - **Offline Baseline & Analytics**: Deterministic 576-session dataset (`2024-05-17` → `2026-12-18`) anchored on exact `2026-12-18` telemetry (`8,575.8万` contracts, `$57.2B` premium, CP `1.55`, `3,398,851` valid rows, Index Top 3, ETF Top 10, Single-Stock Top 25, 13-slot Intraday Heatmap, 28 Flow Tape prints).
-- **All 6 Lenses Live**: Overview, Daily Sheet Report, Flow Tape & Strategy Matrix, Cross-Day Trends, Intraday Heatmap & Risk Radar, and 4-Quadrant Symbol Rotation.
-- **Verification Gate**: Xcode unit tests for analytics math (`0 NaN`, `0 Inf`, percentile & rotation parity) + iOS Simulator UI smoke tests across Light/Dark & ZH/EN.
+- **Complete Launch Surface**: All 6 Lenses (Overview, Daily Sheet Report, Options Flow Tape, Cross-Day Trends, Intraday Heatmap & Risk Radar, 4-Quadrant Rotation), Symbol Focus Sheet, Option Chain + Black-Scholes Greeks, Multi-Leg Strategy Payoff Lab, PNG/PDF Export Studio, Trading Calendar, Custom Watchlist Desks/Alerts/Notes, Massive.com Keychain BYOK Bridge, WidgetKit snapshots, and iPad Pro 13" Dual-Pane Workstation.
+- **Verification Gate**: `macos-15` Xcode 26.3 CI Run `50723748117` (`860d4d7`) — **0 compiler warnings**, **95/95 unit tests PASS**, **15 real iPhone 16 Pro Simulator screenshots audited**, identifying 9 exact pixel/accessibility fixes fed directly into `v1.01`.
 
-### `v1.01` — Interactive Symbol Focus Sheet & Real-Time Massive.com Options Chain + Greeks
-- **Symbol Deep-Dive**: Tapping any ticker across Overview, Flow, Heatmap, or Rotation opens the rich `SymbolFocusSheet` with 60D sparkline, 13-slot intraday rhythm bar, CP vs 90D average, LEAP ratio breakdown, and top active contract anatomy.
-- **Live Massive.com Bridge**: Keychain-secured `MASSIVE_API_KEY` configuration (`OptionKeychainStore`), direct Massive.com Options Chain Snapshot fetch (Bid/Ask/IV/Delta/Gamma/Theta/Vega/OI/Volume), graceful fallback to deterministic offline chains, and live connection diagnostics.
-- **Verification Gate**: Keychain round-trip tests, Massive JSON decoding fuzz tests, simulator screenshot visual audit of Symbol Focus Sheet.
+### `v1.01` — Pixel-Audit Polish, Session Compare & Precision Charting (**Delivered — Wave A**)
+- **Visual & Accessibility Remediation (9/9 `v1.00` CI Defects Resolved)**:
+  - Light Ivory status bar contrast fix (masthead mounted cleanly below safe area), zero-truncation EN masthead fitting, and year-prefixed ZH 576-session timeline labels.
+  - Zero-truncation Intraday O/M/C 3-row cards, width-aware 13-slot timeline anchors (zero mid-digit wraps), crisp `+ 盈亏图 / + Payoff` Option Chain CTA, and `+22pt` Export PNG legend breathing room.
+  - Hardened `TradingCalendarSheet` in `NavigationStack` + `.accessibilityElement(children: .contain)` fixing iOS 26 `calendar_close_btn` discoverability.
+- **Analytical Upgrades**:
+  - Overview KPI Session Comparison toggle (`vs Prior Session` / `vs 20D Avg`).
+  - Cumulative Intraday `%` dual-curve mode (`OptionAnalyticsEngine.cumulativeIntradayProfile`) plotting Today vs 20D Avg pace spread.
+  - Cross-Day 3-Lens Chart Switcher (`Vol & Prem + 20D MA`, `CP Drift`, `Stock Share`).
+- **Verification Gate**: Finite-guarded cumulative intraday unit tests, `calendar_close_btn` XCUITest verification, and fresh iPhone 16 Pro + iPad Pro 13" screenshot visual audit.
 
-### `v1.02` — Export Engine: Print-Ready `US Options Minute Sheet` PNG & Multi-Page PDF
-- **1:1 Monograph Export**: High-DPI SwiftUI `ImageRenderer` reproducing the exact `kzg-option-house-YYYY-MM-DD.png` archival sheet (Index Top 3, 13-slot Cobalt Volume Bar Chart, Top-15 Intraday Heatmap with 6-step slate ramp, ETF Top 10, Single-Stock Top 25, LEAP footnote & KZG monogram seal).
-- **Share & Print**: Instant iOS Share Sheet, Save to Photos permission-safe flow, ZH/EN selectable export language, and multi-page vector PDF export for iPad / AirPrint.
-- **Verification Gate**: Export renderer pixel dimension & non-blank image verification tests in XCTest.
+### `v1.02` — Options Flow Intelligence Engine & Smart Preset Bar (**Delivered — Wave A**)
+- **Flow Intelligence Strip**: Powered by `OptionAnalyticsEngine.flowIntelligenceSummary(entries:)` recalculating live Filtered Notional, Net Bull-Bear `$` Delta, Sweep Share `%`, and Average Ticket Size on every filter toggle.
+- **1-Tap Smart Preset Pills**: Instant toggles for Institutional Blocks (`$5M+`), Aggressive Sweeps, 0DTE Scalps, and LEAP Flow with live counts.
+- **Compact Layout Hardening**: Zero right-edge clipping across the 15-tag Strategy Structure Matrix and the Daily Report 4-pill lane selector (`全部 38`, `指数 3`, `ETF 10`, `个股 25`), plus horizontal scroll fade affordances.
+- **Verification Gate**: Flow intelligence notional/count/NaN unit tests + Light/Dark Flow Simulator screenshots.
 
-### `v1.03` — Strategy Payoff Lab & Black-Scholes Greeks Simulator
-- **Multi-Leg Builder**: Construct Single Calls/Puts, Bull Call / Bear Put Spreads, Straddles, Strangles, Iron Condors, Calendars, and Ratio Spreads directly from any Flow Tape print or Symbol Focus Sheet.
-- **Interactive P&L Curve**: Real-time Black-Scholes pricing & Greeks (`Delta`, `Gamma`, `Theta`, `Vega`), exact breakeven markers, max profit/loss callouts, interactive IV crush & days-to-expiration scrubbers with haptic zero-crossing detents.
-- **Verification Gate**: Black-Scholes put-call parity, boundary expiration, and extreme IV numerical stability unit tests.
+### `v1.03` — Rotation Velocity Trails, Lane Centroids, 2× Zoom & Symbol Lens 2.0 (**Delivered — Wave A**)
+- **4-Quadrant Velocity Trails & Centroids**: Deterministic 3-session velocity trails (`OptionAnalyticsEngine.rotationVelocityTrails`) for top-12 highest-velocity tickers, volume-weighted Index / ETF / Single-Stock diamond centroids (`OptionAnalyticsEngine.laneCentroids`), and a `1× / 2×` core-cluster scatter zoom toggle.
+- **Symbol Lens 2.0**: Lane Peer Relative Rank card (`OptionAnalyticsEngine.peerRelativeRank`) displaying `#Rank / LaneCount` + 4 horizontal percentile bars (`Volume`, `CP Tilt`, `LEAP Tilt`, `Lot Size`), plus a 20-Session Rolling Moving Average dashed gold overlay and live scrub delta on the 60D Volume Sparkline.
+- **Release & Test Hardening**: Bumped `MARKETING_VERSION: "1.03"` (`CURRENT_PROJECT_VERSION: "4"`), populated bilingual `v1.03 → v1.00` changelog, expanded unit suite to **123 tests**, and added `06b_rotation_scatter_trails` UI capture.
+- **Verification Gate**: Full 123-test unit suite + 5/5 iPhone 16 Pro & 5/5 iPad Pro 13" UI test runs with zero warnings and visual inspection of velocity trails, calendar sheet, symbol lens 2.0, and export PNG.
 
 ### `v1.04` — 576-Session Calendar Drawer & Cross-Day Regime Comparator
 - **Trading Calendar Picker**: Custom monograph month grid highlighting landed trading sessions vs. US market holidays/weekends, one-tap jump to historical extreme days (top volume, extreme CP, panic flush, opex peaks).

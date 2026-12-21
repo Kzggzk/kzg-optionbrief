@@ -12,9 +12,18 @@ public struct CrossDayView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private enum CrossDaySeriesLens: String, CaseIterable, Identifiable, Sendable {
+        case volPrem
+        case cpDrift
+        case stockShare
+
+        var id: String { rawValue }
+    }
+
     @State private var scrubbedPoint: CrossDaySessionPoint? = nil
     @State private var lastScrubbedDateISO: String? = nil
     @State private var inspectedThermalDateISO: String? = nil
+    @State private var seriesLens: CrossDaySeriesLens = .volPrem
 
     public init(viewModel: OptionBriefViewModel) {
         self.viewModel = viewModel
@@ -119,6 +128,44 @@ public struct CrossDayView: View {
         let valid = series.map(\.stockSharePct).filter { $0.isFinite }
         guard valid.isEmpty == false else { return OptionAnalyticsEngine.finite(snapshot.stockLane.sharePct) }
         return valid.reduce(0.0, +) / Double(valid.count)
+    }
+
+    /// Trailing 20-session volume moving average aligned 1:1 with `series`, computed from full history
+    /// so even the leading edge of a 30D window reflects an accurate 20D baseline.
+    private var series20DVolumeMA: [Double] {
+        guard series.isEmpty == false else { return [] }
+        let full = historyUpToSelected.isEmpty ? series : historyUpToSelected
+        var maByDate: [String: Double] = [:]
+        var rollingWindow: [Double] = []
+        rollingWindow.reserveCapacity(20)
+        var rollingSum = 0.0
+
+        for pt in full {
+            let v = max(0.0, OptionAnalyticsEngine.finite(pt.totalVolumeTenK))
+            rollingWindow.append(v)
+            rollingSum += v
+            if rollingWindow.count > 20 {
+                let oldest = rollingWindow.removeFirst()
+                rollingSum -= oldest
+            }
+            let avg = rollingWindow.isEmpty ? v : (rollingSum / Double(rollingWindow.count))
+            maByDate[pt.dateISO] = OptionAnalyticsEngine.finite(avg)
+        }
+
+        return series.map { pt in
+            maByDate[pt.dateISO] ?? max(0.0, OptionAnalyticsEngine.finite(pt.totalVolumeTenK))
+        }
+    }
+
+    private var activePoint20DVolumeMA: Double {
+        let maSeries = series20DVolumeMA
+        guard maSeries.isEmpty == false else { return windowAvgVol }
+        if let activeISO = activeSeriesPoint?.dateISO,
+           let idx = series.firstIndex(where: { $0.dateISO == activeISO }),
+           idx < maSeries.count {
+            return maSeries[idx]
+        }
+        return maSeries.last ?? windowAvgVol
     }
 
     private var windowPercentileForActivePoint: Double {
@@ -612,10 +659,6 @@ public struct CrossDayView: View {
 
     private var crossDayFlowChartCard: some View {
         let active = activeSeriesPoint
-        let displayVol = active?.totalVolumeTenK ?? snapshot.totalVolumeTenK
-        let displayPrem = active?.premiumBillions ?? snapshot.totalPremiumBillions
-        let displayCP = active?.cpRatio ?? snapshot.overallCPRatio
-        let displayPct = windowPercentileForActivePoint
         let startISO = series.first?.dateISO ?? snapshot.dateISO
         let endISO = series.last?.dateISO ?? snapshot.dateISO
 
@@ -633,65 +676,13 @@ public struct CrossDayView: View {
                 }
             }
 
+            // 3-Lens Series Switcher (Vol & Prem / CP Drift / Stock Share)
+            crossDaySeriesLensSwitcher
+
             // Inner Chart Well
             VStack(alignment: .leading, spacing: 10) {
-                // Header Figures (8,575.8万 | Premium $57.2B, CP 1.55 · avg 1.34, Percentile 99%)
-                HStack(alignment: .top, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(OptionAnalyticsEngine.safeFormatVolumeTenK(displayVol, isChinese: isZH))
-                            .font(OptionTypography.kpiHero)
-                            .monospacedDigit()
-                            .foregroundStyle(palette.inkPrimary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-
-                        HStack(spacing: 6) {
-                            Text("\(shortMMDD(startISO)) - \(shortMMDD(endISO))")
-                                .font(OptionTypography.monoMicro)
-                                .monospacedDigit()
-                                .foregroundStyle(palette.inkSecondary)
-                            Text("·")
-                                .foregroundStyle(palette.inkMuted)
-                            Text(OptionAnalyticsEngine.safeFormatPct(snapshot.volumeVsPrevPct))
-                                .font(OptionTypography.monoTableBold)
-                                .monospacedDigit()
-                                .foregroundStyle(
-                                    snapshot.volumeVsPrevPct >= 0 ? palette.positiveEmerald : palette.bearishCobalt
-                                )
-                        }
-                    }
-
-                    Spacer(minLength: 8)
-
-                    VStack(alignment: .trailing, spacing: 3) {
-                        Text(
-                            isZH
-                                ? "权利金 \(OptionAnalyticsEngine.safeFormatPremium(billions: displayPrem))"
-                                : "Premium \(OptionAnalyticsEngine.safeFormatPremium(billions: displayPrem))"
-                        )
-                        .font(OptionTypography.monoTableBold)
-                        .monospacedDigit()
-                        .foregroundStyle(palette.isDark ? palette.accentGold : palette.accentGoldSoft)
-
-                        Text(
-                            isZH
-                                ? "CP \(OptionAnalyticsEngine.safeFormatCP(displayCP)) · 均值 \(OptionAnalyticsEngine.safeFormatCP(windowAvgCP))"
-                                : "CP \(OptionAnalyticsEngine.safeFormatCP(displayCP)) · avg \(OptionAnalyticsEngine.safeFormatCP(windowAvgCP))"
-                        )
-                        .font(OptionTypography.monoMicro)
-                        .monospacedDigit()
-                        .foregroundStyle(palette.inkSecondary)
-
-                        Text(
-                            isZH
-                                ? "区间分位 \(Int(displayPct.rounded()))%"
-                                : "Percentile \(Int(displayPct.rounded()))%"
-                        )
-                        .font(OptionTypography.monoMicro)
-                        .monospacedDigit()
-                        .foregroundStyle(HeatColorScale.percentileAccent(percentile: displayPct, palette: palette))
-                    }
-                }
+                // Dynamic Lens-Aware Header Figures
+                crossDayHeaderFigures(active: active, startISO: startISO, endISO: endISO)
 
                 // Floating Scrub HUD when dragging or inspecting a specific historical point
                 if let hudPoint = scrubbedPoint {
@@ -699,18 +690,10 @@ public struct CrossDayView: View {
                         .transition(.opacity)
                 }
 
-                // Series Legend
-                HStack(spacing: 12) {
-                    legendChip(color: palette.bullishTerracotta.opacity(0.65), label: L10n.t("成交量柱", "Volume", lang), isLine: false)
-                    legendChip(color: palette.accentGold, label: L10n.t("权利金线", "Premium", lang), isLine: true)
-                    legendChip(color: palette.bearishCobalt, label: L10n.t("CP 趋势", "CP Ratio", lang), isLine: true)
-                    Spacer(minLength: 4)
-                    Text(L10n.t("滑动查日", "Drag to scrub", lang))
-                        .font(OptionTypography.micro)
-                        .foregroundStyle(palette.inkMuted)
-                }
+                // Dynamic Lens-Aware Legend
+                crossDaySeriesLegend
 
-                // Pure SwiftUI Canvas Multi-Series Chart with DragGesture
+                // Pure SwiftUI Canvas Multi-Lens Chart with Shared DragGesture & Haptic Detents
                 crossDayMultiSeriesCanvas
                     .frame(height: isRegularWidth ? 240 : 210)
                     .accessibilityIdentifier("crossday_flow_canvas")
@@ -732,12 +715,340 @@ public struct CrossDayView: View {
         .accessibilityIdentifier("crossday_flow_card")
     }
 
+    private var crossDaySeriesLensSwitcher: some View {
+        HStack(spacing: 4) {
+            ForEach(CrossDaySeriesLens.allCases) { lens in
+                let isSelected = (seriesLens == lens)
+                let dotColor = lensIndicatorColor(for: lens)
+                let title = lensTitle(for: lens)
+                let accessID = accessibilityID(for: lens)
+
+                Button {
+                    guard seriesLens != lens else { return }
+                    HapticsManager.shared.playFilterToggle()
+                    let anim: Animation = reduceMotion ? .easeInOut(duration: 0.15) : OptionTheme.snappySpring
+                    withAnimation(anim) {
+                        seriesLens = lens
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(isSelected ? dotColor : dotColor.opacity(0.45))
+                            .frame(width: 5.5, height: 5.5)
+                        Text(title)
+                            .font(OptionTypography.eyebrow)
+                            .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.84)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 34)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(isSelected ? palette.card : Color.clear)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(isSelected ? palette.accentGold : Color.clear, lineWidth: 1.1)
+                    )
+                }
+                .buttonStyle(.plain)
+                .frame(minHeight: OptionTheme.minHitTarget)
+                .contentShape(Rectangle())
+                .accessibilityIdentifier(accessID)
+            }
+        }
+        .padding(.horizontal, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(palette.surfaceElevated)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(palette.hairlineStrong, lineWidth: 0.9)
+        )
+    }
+
+    private func lensTitle(for lens: CrossDaySeriesLens) -> String {
+        switch lens {
+        case .volPrem: return L10n.t("量能+权利金", "Vol & Prem", lang)
+        case .cpDrift: return L10n.t("CP 偏向轨迹", "CP Drift", lang)
+        case .stockShare: return L10n.t("个股权重", "Stock Share", lang)
+        }
+    }
+
+    private func lensIndicatorColor(for lens: CrossDaySeriesLens) -> Color {
+        switch lens {
+        case .volPrem: return palette.bullishTerracotta
+        case .cpDrift: return palette.bearishCobalt
+        case .stockShare: return palette.accentGold
+        }
+    }
+
+    private func accessibilityID(for lens: CrossDaySeriesLens) -> String {
+        switch lens {
+        case .volPrem: return "crossday_series_volprem"
+        case .cpDrift: return "crossday_series_cp"
+        case .stockShare: return "crossday_series_stock"
+        }
+    }
+
+    @ViewBuilder
+    private func crossDayHeaderFigures(
+        active: CrossDaySessionPoint?,
+        startISO: String,
+        endISO: String
+    ) -> some View {
+        let displayVol = active?.totalVolumeTenK ?? snapshot.totalVolumeTenK
+        let displayPrem = active?.premiumBillions ?? snapshot.totalPremiumBillions
+        let displayCP = active?.cpRatio ?? snapshot.overallCPRatio
+        let displayPct = windowPercentileForActivePoint
+        let activeMA20 = max(1e-6, activePoint20DVolumeMA)
+        let volVsMA20Pct = OptionAnalyticsEngine.finite(((displayVol - activeMA20) / activeMA20) * 100.0)
+        let activeDateLabel = scrubbedPoint.map { shortMMDD($0.dateISO) } ?? "\(shortMMDD(startISO)) - \(shortMMDD(endISO))"
+
+        switch seriesLens {
+        case .volPrem:
+            let deltaPct = scrubbedPoint != nil ? volVsMA20Pct : snapshot.volumeVsPrevPct
+            let deltaSuffix = scrubbedPoint != nil ? " vs 20D" : ""
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(OptionAnalyticsEngine.safeFormatVolumeTenK(displayVol, isChinese: isZH))
+                        .font(OptionTypography.kpiHero)
+                        .monospacedDigit()
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+
+                    HStack(spacing: 6) {
+                        Text(activeDateLabel)
+                            .font(OptionTypography.monoMicro)
+                            .monospacedDigit()
+                            .foregroundStyle(palette.inkSecondary)
+                        Text("·")
+                            .foregroundStyle(palette.inkMuted)
+                        Text("\(OptionAnalyticsEngine.safeFormatPct(deltaPct))\(deltaSuffix)")
+                            .font(OptionTypography.monoTableBold)
+                            .monospacedDigit()
+                            .foregroundStyle(
+                                deltaPct >= 0 ? palette.positiveEmerald : palette.bearishCobalt
+                            )
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(
+                        isZH
+                            ? "权利金 \(OptionAnalyticsEngine.safeFormatPremium(billions: displayPrem))"
+                            : "Premium \(OptionAnalyticsEngine.safeFormatPremium(billions: displayPrem))"
+                    )
+                    .font(OptionTypography.monoTableBold)
+                    .monospacedDigit()
+                    .foregroundStyle(palette.positiveEmerald)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.84)
+
+                    Text(
+                        isZH
+                            ? "20D 均线 \(OptionAnalyticsEngine.safeFormatVolumeTenK(activeMA20, isChinese: true))"
+                            : "20D MA \(OptionAnalyticsEngine.safeFormatVolumeTenK(activeMA20, isChinese: false))"
+                    )
+                    .font(OptionTypography.monoMicro)
+                    .monospacedDigit()
+                    .foregroundStyle(palette.isDark ? palette.accentGold : palette.accentGoldSoft)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.84)
+
+                    Text(
+                        isZH
+                            ? "区间分位 \(Int(displayPct.rounded()))%"
+                            : "Percentile \(Int(displayPct.rounded()))%"
+                    )
+                    .font(OptionTypography.monoMicro)
+                    .monospacedDigit()
+                    .foregroundStyle(HeatColorScale.percentileAccent(percentile: displayPct, palette: palette))
+                    .lineLimit(1)
+                }
+            }
+
+        case .cpDrift:
+            let rawCPDiff = OptionAnalyticsEngine.finite(displayCP - 1.0)
+            let cpVsNeutral = abs(rawCPDiff) < 0.005 ? 0.0 : rawCPDiff
+            let cpRegime: String = {
+                if displayCP >= 1.35 {
+                    return L10n.t("Call 极热区", "Extreme Call Heat", lang)
+                } else if displayCP >= 1.05 {
+                    return L10n.t("偏多 Call 主导", "Call-Dominant Tilt", lang)
+                } else if displayCP >= 0.95 {
+                    return L10n.t("中性均衡带", "Neutral Balance", lang)
+                } else {
+                    return L10n.t("Put 防守主导", "Defensive Put Tilt", lang)
+                }
+            }()
+
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("CP \(OptionAnalyticsEngine.safeFormatCP(displayCP))")
+                        .font(OptionTypography.kpiHero)
+                        .monospacedDigit()
+                        .foregroundStyle(HeatColorScale.cpRatioAccent(cpRatio: displayCP, palette: palette))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+
+                    HStack(spacing: 6) {
+                        Text(activeDateLabel)
+                            .font(OptionTypography.monoMicro)
+                            .monospacedDigit()
+                            .foregroundStyle(palette.inkSecondary)
+                        Text("·")
+                            .foregroundStyle(palette.inkMuted)
+                        Text(String(format: "%@%.2f vs 1.00", cpVsNeutral >= 0 ? "+" : "", cpVsNeutral))
+                            .font(OptionTypography.monoTableBold)
+                            .monospacedDigit()
+                            .foregroundStyle(cpVsNeutral >= 0 ? palette.bullishTerracotta : palette.bearishCobalt)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.84)
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(cpRegime)
+                        .font(OptionTypography.monoTableBold)
+                        .foregroundStyle(HeatColorScale.cpRatioAccent(cpRatio: displayCP, palette: palette))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.84)
+
+                    Text(
+                        isZH
+                            ? "区间均值 \(OptionAnalyticsEngine.safeFormatCP(windowAvgCP))"
+                            : "Window avg \(OptionAnalyticsEngine.safeFormatCP(windowAvgCP))"
+                    )
+                    .font(OptionTypography.monoMicro)
+                    .monospacedDigit()
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
+
+                    Text(L10n.t("中性基线 1.00", "Neutral base 1.00", lang))
+                        .font(OptionTypography.monoMicro)
+                        .monospacedDigit()
+                        .foregroundStyle(palette.isDark ? palette.accentGold : palette.accentGoldSoft)
+                        .lineLimit(1)
+                }
+            }
+
+        case .stockShare:
+            let stockPct = OptionAnalyticsEngine.clamped(active?.stockSharePct ?? snapshot.stockLane.sharePct, min: 0.0, max: 100.0)
+            let idxPct = OptionAnalyticsEngine.clamped(active?.indexSharePct ?? snapshot.indexLane.sharePct, min: 0.0, max: 100.0)
+            let etfPct = OptionAnalyticsEngine.clamped(active?.etfSharePct ?? snapshot.etfLane.sharePct, min: 0.0, max: 100.0)
+            let idxEtfPct = OptionAnalyticsEngine.clamped(idxPct + etfPct, min: 0.0, max: 100.0)
+            let rawStockSpread = OptionAnalyticsEngine.finite(stockPct - windowAvgStockShare)
+            let stockSpread = abs(rawStockSpread) < 0.05 ? 0.0 : rawStockSpread
+
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(String(format: "%.1f%%", stockPct))
+                        .font(OptionTypography.kpiHero)
+                        .monospacedDigit()
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+
+                    HStack(spacing: 6) {
+                        Text(activeDateLabel)
+                            .font(OptionTypography.monoMicro)
+                            .monospacedDigit()
+                            .foregroundStyle(palette.inkSecondary)
+                        Text("·")
+                            .foregroundStyle(palette.inkMuted)
+                        Text(
+                            isZH
+                                ? String(format: "%@%.1fpt vs 均值", stockSpread >= 0 ? "+" : "", stockSpread)
+                                : String(format: "%@%.1fpt vs avg", stockSpread >= 0 ? "+" : "", stockSpread)
+                        )
+                        .font(OptionTypography.monoTableBold)
+                        .monospacedDigit()
+                        .foregroundStyle(stockSpread >= 0 ? palette.bullishTerracotta : palette.bearishCobalt)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.84)
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(
+                        isZH
+                            ? "指数+ETF \(String(format: "%.1f%%", idxEtfPct))"
+                            : "Idx+ETF \(String(format: "%.1f%%", idxEtfPct))"
+                    )
+                    .font(OptionTypography.monoTableBold)
+                    .monospacedDigit()
+                    .foregroundStyle(palette.bearishCobalt)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.84)
+
+                    Text(
+                        isZH
+                            ? "指数 \(String(format: "%.1f%%", idxPct)) · ETF \(String(format: "%.1f%%", etfPct))"
+                            : "Idx \(String(format: "%.1f%%", idxPct)) · ETF \(String(format: "%.1f%%", etfPct))"
+                    )
+                    .font(OptionTypography.monoMicro)
+                    .monospacedDigit()
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.84)
+
+                    Text(
+                        isZH
+                            ? "区间个股均 \(String(format: "%.1f%%", windowAvgStockShare))"
+                            : "Avg Stock \(String(format: "%.1f%%", windowAvgStockShare))"
+                    )
+                    .font(OptionTypography.monoMicro)
+                    .monospacedDigit()
+                    .foregroundStyle(palette.bullishTerracotta)
+                    .lineLimit(1)
+                }
+            }
+        }
+    }
+
+    private var crossDaySeriesLegend: some View {
+        HStack(spacing: 8) {
+            switch seriesLens {
+            case .volPrem:
+                legendChip(color: palette.bullishTerracotta.opacity(0.65), label: L10n.t("成交量柱", "Volume", lang), isLine: false)
+                legendChip(color: palette.accentGold, label: L10n.t("20D 均线", "20D MA", lang), isLine: true, isDashed: true)
+                legendChip(color: palette.positiveEmerald, label: L10n.t("权利金线", "Premium", lang), isLine: true)
+            case .cpDrift:
+                legendChip(color: palette.bullishTerracotta, label: L10n.t("CP>1 偏多", "Call >1", lang), isLine: true)
+                legendChip(color: palette.bearishCobalt, label: L10n.t("CP<1 防守", "Put <1", lang), isLine: true)
+                legendChip(color: palette.accentGold, label: L10n.t("1.00 中性", "1.00 Base", lang), isLine: true, isDashed: true)
+            case .stockShare:
+                legendChip(color: palette.bullishTerracotta, label: L10n.t("个股占比", "Stock", lang), isLine: false)
+                legendChip(color: palette.bearishCobalt, label: L10n.t("指数+ETF", "Idx+ETF", lang), isLine: false)
+                legendChip(color: palette.accentGold, label: L10n.t("50% 分界", "50% Split", lang), isLine: true, isDashed: true)
+            }
+            Spacer(minLength: 4)
+            Text(L10n.t("滑动查日", "Drag to scrub", lang))
+                .font(OptionTypography.micro)
+                .foregroundStyle(palette.inkMuted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.84)
+        }
+    }
+
     private var crossDayChartTitleBlock: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(L10n.t("跨日成交趋势", "Cross-Day Flow", lang))
                 .font(OptionTypography.sectionTitle)
                 .foregroundStyle(palette.inkPrimary)
-            Text(L10n.t("成交量、权利金和 CP 结构随时间同步变化。", "Volume, premium notional, and CP structure over time.", lang))
+            Text(L10n.t("成交量、20日均线、权利金、CP 与个股结构多维切换。", "Multi-lens volume, 20D MA, premium, CP drift, and structural share.", lang))
                 .font(OptionTypography.caption)
                 .foregroundStyle(palette.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -870,7 +1181,7 @@ public struct CrossDayView: View {
                 hudMetricColumn(
                     label: L10n.t("权利金", "Prem", lang),
                     value: OptionAnalyticsEngine.safeFormatPremium(billions: point.premiumBillions),
-                    color: palette.isDark ? palette.accentGold : palette.accentGoldSoft
+                    color: palette.positiveEmerald
                 )
                 hudMetricColumn(
                     label: "CP",
@@ -880,7 +1191,7 @@ public struct CrossDayView: View {
                 hudMetricColumn(
                     label: L10n.t("个股占比", "Stock", lang),
                     value: String(format: "%.1f%%", OptionAnalyticsEngine.finite(point.stockSharePct)),
-                    color: palette.inkPrimary
+                    color: palette.bullishTerracotta
                 )
             }
         }
@@ -913,9 +1224,18 @@ public struct CrossDayView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func legendChip(color: Color, label: String, isLine: Bool) -> some View {
-        HStack(spacing: 5) {
-            if isLine {
+    private func legendChip(color: Color, label: String, isLine: Bool, isDashed: Bool = false) -> some View {
+        HStack(spacing: 4) {
+            if isLine && isDashed {
+                HStack(spacing: 2) {
+                    RoundedRectangle(cornerRadius: 1, style: .continuous)
+                        .fill(color)
+                        .frame(width: 5, height: 2)
+                    RoundedRectangle(cornerRadius: 1, style: .continuous)
+                        .fill(color)
+                        .frame(width: 5, height: 2)
+                }
+            } else if isLine {
                 RoundedRectangle(cornerRadius: 1, style: .continuous)
                     .fill(color)
                     .frame(width: 12, height: 2.5)
@@ -928,31 +1248,18 @@ public struct CrossDayView: View {
                 .font(OptionTypography.micro)
                 .foregroundStyle(palette.inkSecondary)
                 .lineLimit(1)
+                .minimumScaleFactor(0.86)
         }
     }
 
     private var crossDayMultiSeriesCanvas: some View {
-        // Capture plain value copies before entering Canvas for strict Swift 6 concurrency safety
+        // Capture plain Sendable value copies before entering Canvas for strict Swift 6 concurrency safety
         let points = series
         let localPalette = palette
         let activeISO = activeSeriesPoint?.dateISO
+        let activeLens = seriesLens
         let avgVol = max(1.0, windowAvgVol)
-        let avgCP = max(0.2, windowAvgCP)
-
-        let vols = points.map { max(0.0, OptionAnalyticsEngine.finite($0.totalVolumeTenK)) }
-        let prems = points.map { max(0.0, OptionAnalyticsEngine.finite($0.premiumBillions)) }
-        let cps = points.map { max(0.1, OptionAnalyticsEngine.finite($0.cpRatio, fallback: 1.0)) }
-
-        let maxVol = max(1.0, (vols.max() ?? 100.0) * 1.12)
-        let maxPrem = max(1.0, (prems.max() ?? 10.0) * 1.15)
-        let minPrem = max(0.0, (prems.min() ?? 0.0) * 0.85)
-        let premSpan = max(1.0, maxPrem - minPrem)
-
-        let rawMaxCP = cps.max() ?? 1.8
-        let rawMinCP = cps.min() ?? 0.8
-        let maxCP = max(rawMaxCP + 0.12, avgCP + 0.25)
-        let minCP = max(0.1, min(rawMinCP - 0.12, avgCP - 0.25))
-        let cpSpan = max(0.2, maxCP - minCP)
+        let ma20Values = series20DVolumeMA
 
         let axisTickIndices: [Int] = {
             let n = points.count
@@ -966,196 +1273,73 @@ public struct CrossDayView: View {
             }
         }()
 
+        let padLeft: CGFloat = (activeLens == .volPrem) ? 6 : 32
+        let padRight: CGFloat = 8
+
         return GeometryReader { geo in
             let totalWidth = max(1.0, geo.size.width)
-            let padLeft: CGFloat = 6
-            let padRight: CGFloat = 6
             let plotW = max(1.0, totalWidth - padLeft - padRight)
 
             ZStack(alignment: .bottom) {
                 Canvas { context, size in
-                    guard size.width > 4, size.height > 30, points.isEmpty == false else { return }
-                    let pLeft: CGFloat = 6
-                    let pRight: CGFloat = 6
+                    guard size.width > 40, size.height > 40, points.isEmpty == false else { return }
+                    let pLeft = padLeft
+                    let pRight = padRight
                     let pTop: CGFloat = 10
                     let pBottom: CGFloat = 22
                     let w = max(1.0, size.width - pLeft - pRight)
                     let h = max(1.0, size.height - pTop - pBottom)
-                    let count = points.count
 
-                    // 1. Horizontal Gridlines
-                    for step in 0...3 {
-                        let frac = CGFloat(step) / 3.0
-                        let y = pTop + frac * h
-                        var gridPath = Path()
-                        gridPath.move(to: CGPoint(x: pLeft, y: y))
-                        gridPath.addLine(to: CGPoint(x: pLeft + w, y: y))
-                        context.stroke(gridPath, with: .color(localPalette.chartGridline), lineWidth: 1)
-                    }
-
-                    // Helper x coordinate
-                    func xPos(for idx: Int) -> CGFloat {
-                        guard count > 1 else { return pLeft + w * 0.5 }
-                        let t = CGFloat(idx) / CGFloat(count - 1)
-                        return pLeft + t * w
-                    }
-
-                    // 2. Volume Vertical Bars (occupying lower 78% of plot height)
-                    let slotStep = count > 1 ? (w / CGFloat(count)) : w
-                    let barWidth = max(1.2, min(10.0, slotStep * 0.68))
-
-                    for idx in 0..<count {
-                        let vol = vols[idx]
-                        let frac = CGFloat(OptionAnalyticsEngine.clamped(vol / maxVol, min: 0.02, max: 1.0))
-                        let barH = max(2.0, frac * h * 0.78)
-                        let cx = xPos(for: idx)
-                        let rect = CGRect(
-                            x: cx - barWidth * 0.5,
-                            y: pTop + h - barH,
-                            width: barWidth,
-                            height: barH
+                    switch activeLens {
+                    case .volPrem:
+                        Self.drawVolPremSeries(
+                            context: &context,
+                            points: points,
+                            ma20Values: ma20Values,
+                            avgVol: avgVol,
+                            activeISO: activeISO,
+                            palette: localPalette,
+                            pLeft: pLeft,
+                            pTop: pTop,
+                            w: w,
+                            h: h
                         )
-                        let isHotBar = vol >= avgVol * 1.08
-                        let isCoolBar = vol <= avgVol * 0.90
-                        let isActiveBar = (points[idx].dateISO == activeISO)
-
-                        let barColor: Color
-                        if isActiveBar {
-                            barColor = localPalette.accentGold
-                        } else if isHotBar {
-                            barColor = localPalette.bullishTerracotta.opacity(localPalette.isDark ? 0.44 : 0.34)
-                        } else if isCoolBar {
-                            barColor = localPalette.bearishCobalt.opacity(localPalette.isDark ? 0.38 : 0.28)
-                        } else {
-                            barColor = localPalette.inkMuted.opacity(localPalette.isDark ? 0.34 : 0.22)
-                        }
-
-                        let barPath = Path(roundedRect: rect, cornerRadius: min(2.0, barWidth * 0.35))
-                        context.fill(barPath, with: .color(barColor))
+                    case .cpDrift:
+                        Self.drawCPDriftSeries(
+                            context: &context,
+                            points: points,
+                            activeISO: activeISO,
+                            palette: localPalette,
+                            pLeft: pLeft,
+                            pTop: pTop,
+                            w: w,
+                            h: h
+                        )
+                    case .stockShare:
+                        Self.drawStockShareSeries(
+                            context: &context,
+                            points: points,
+                            activeISO: activeISO,
+                            palette: localPalette,
+                            pLeft: pLeft,
+                            pTop: pTop,
+                            w: w,
+                            h: h
+                        )
                     }
 
-                    // 3. Average CP dashed reference line
-                    let avgCPNorm = OptionAnalyticsEngine.clamped((avgCP - minCP) / cpSpan, min: 0.0, max: 1.0)
-                    let avgCPY = pTop + (1.0 - CGFloat(avgCPNorm)) * h * 0.92
-                    var avgCPPath = Path()
-                    avgCPPath.move(to: CGPoint(x: pLeft, y: avgCPY))
-                    avgCPPath.addLine(to: CGPoint(x: pLeft + w, y: avgCPY))
-                    context.stroke(
-                        avgCPPath,
-                        with: .color(localPalette.inkMuted.opacity(0.38)),
-                        style: StrokeStyle(lineWidth: 0.9, dash: [4, 4])
+                    // Shared X-Axis MM/DD Tick Labels across all 3 series lenses
+                    Self.drawCrossDayXAxisTicks(
+                        context: &context,
+                        points: points,
+                        tickIndices: axisTickIndices,
+                        palette: localPalette,
+                        pLeft: pLeft,
+                        pRight: pRight,
+                        w: w,
+                        totalWidth: size.width,
+                        totalHeight: size.height
                     )
-
-                    // 4. Premium Notional Antique-Gold Area & Line
-                    var premPoints: [CGPoint] = []
-                    premPoints.reserveCapacity(count)
-                    for idx in 0..<count {
-                        let norm = OptionAnalyticsEngine.clamped((prems[idx] - minPrem) / premSpan, min: 0.0, max: 1.0)
-                        let y = pTop + (1.0 - CGFloat(norm)) * h * 0.88
-                        premPoints.append(CGPoint(x: xPos(for: idx), y: y))
-                    }
-
-                    if premPoints.count >= 2 {
-                        var areaPath = Path()
-                        areaPath.move(to: CGPoint(x: premPoints[0].x, y: pTop + h))
-                        for pt in premPoints {
-                            areaPath.addLine(to: pt)
-                        }
-                        if let lastPt = premPoints.last {
-                            areaPath.addLine(to: CGPoint(x: lastPt.x, y: pTop + h))
-                        }
-                        areaPath.closeSubpath()
-                        context.fill(
-                            areaPath,
-                            with: .linearGradient(
-                                Gradient(colors: [
-                                    localPalette.accentGold.opacity(localPalette.isDark ? 0.20 : 0.16),
-                                    localPalette.accentGold.opacity(0.01)
-                                ]),
-                                startPoint: CGPoint(x: 0, y: pTop),
-                                endPoint: CGPoint(x: 0, y: pTop + h)
-                            )
-                        )
-
-                        var linePath = Path()
-                        linePath.move(to: premPoints[0])
-                        for idx in 1..<premPoints.count {
-                            linePath.addLine(to: premPoints[idx])
-                        }
-                        context.stroke(
-                            linePath,
-                            with: .color(localPalette.accentGold),
-                            style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round)
-                        )
-                    }
-
-                    // 5. Call/Put Ratio Terracotta/Cobalt Trend Overlay
-                    var cpPoints: [CGPoint] = []
-                    cpPoints.reserveCapacity(count)
-                    for idx in 0..<count {
-                        let norm = OptionAnalyticsEngine.clamped((cps[idx] - minCP) / cpSpan, min: 0.0, max: 1.0)
-                        let y = pTop + (1.0 - CGFloat(norm)) * h * 0.92
-                        cpPoints.append(CGPoint(x: xPos(for: idx), y: y))
-                    }
-
-                    if cpPoints.count >= 2 {
-                        for idx in 1..<cpPoints.count {
-                            var seg = Path()
-                            seg.move(to: cpPoints[idx - 1])
-                            seg.addLine(to: cpPoints[idx])
-                            let segColor = cps[idx] >= avgCP
-                                ? localPalette.bullishTerracotta
-                                : localPalette.bearishCobalt
-                            context.stroke(
-                                seg,
-                                with: .color(segColor.opacity(0.92)),
-                                style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
-                            )
-                        }
-                    }
-
-                    // 6. Active / Scrubbed Vertical Crosshair & Marker Dots
-                    if let activeISO,
-                       let activeIdx = points.firstIndex(where: { $0.dateISO == activeISO }),
-                       activeIdx < premPoints.count,
-                       activeIdx < cpPoints.count {
-                        let cx = xPos(for: activeIdx)
-                        var crosshair = Path()
-                        crosshair.move(to: CGPoint(x: cx, y: pTop))
-                        crosshair.addLine(to: CGPoint(x: cx, y: pTop + h))
-                        context.stroke(
-                            crosshair,
-                            with: .color(localPalette.accentGold.opacity(0.85)),
-                            style: StrokeStyle(lineWidth: 1.2, dash: [3, 2])
-                        )
-
-                        // Premium Dot
-                        let pPt = premPoints[activeIdx]
-                        let pOuter = CGRect(x: pPt.x - 4.5, y: pPt.y - 4.5, width: 9, height: 9)
-                        context.fill(Path(ellipseIn: pOuter), with: .color(localPalette.card))
-                        context.stroke(Path(ellipseIn: pOuter), with: .color(localPalette.accentGold), lineWidth: 2.2)
-
-                        // CP Dot
-                        let cPt = cpPoints[activeIdx]
-                        let cOuter = CGRect(x: cPt.x - 4.0, y: cPt.y - 4.0, width: 8, height: 8)
-                        let cColor = cps[activeIdx] >= avgCP ? localPalette.bullishTerracotta : localPalette.bearishCobalt
-                        context.fill(Path(ellipseIn: cOuter), with: .color(localPalette.card))
-                        context.stroke(Path(ellipseIn: cOuter), with: .color(cColor), lineWidth: 2.0)
-                    }
-
-                    // 7. X-Axis MM/DD Tick Labels
-                    for idx in axisTickIndices {
-                        let cx = xPos(for: idx)
-                        let rawDate = points[idx].dateISO
-                        let labelText = rawDate.count >= 10 ? String(rawDate.suffix(5)).replacingOccurrences(of: "-", with: "/") : rawDate
-                        let resolved = context.resolve(
-                            Text(labelText)
-                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                .foregroundStyle(localPalette.inkMuted)
-                        )
-                        let clampedX = min(max(cx, pLeft + 18), size.width - pRight - 18)
-                        context.draw(resolved, at: CGPoint(x: clampedX, y: size.height - 9), anchor: .center)
-                    }
                 }
                 .contentShape(Rectangle())
                 .gesture(
@@ -1173,6 +1357,559 @@ public struct CrossDayView: View {
                         }
                 )
             }
+        }
+    }
+
+    private nonisolated static func crossDayXPos(
+        for idx: Int,
+        count: Int,
+        pLeft: CGFloat,
+        w: CGFloat
+    ) -> CGFloat {
+        guard count > 1 else { return pLeft + w * 0.5 }
+        let frac = CGFloat(idx) / CGFloat(count - 1)
+        return pLeft + frac * w
+    }
+
+    private nonisolated static func drawCrossDayXAxisTicks(
+        context: inout GraphicsContext,
+        points: [CrossDaySessionPoint],
+        tickIndices: [Int],
+        palette: OptionPalette,
+        pLeft: CGFloat,
+        pRight: CGFloat,
+        w: CGFloat,
+        totalWidth: CGFloat,
+        totalHeight: CGFloat
+    ) {
+        let count = points.count
+        let minX = pLeft + 18
+        let maxX = totalWidth - pRight - 18
+        let labelY = totalHeight - 9
+
+        for idx in tickIndices where idx >= 0 && idx < count {
+            let cx = crossDayXPos(for: idx, count: count, pLeft: pLeft, w: w)
+            let rawDate = points[idx].dateISO
+            let labelText = rawDate.count >= 10
+                ? String(rawDate.suffix(5)).replacingOccurrences(of: "-", with: "/")
+                : rawDate
+            let resolved = context.resolve(
+                Text(labelText)
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(palette.inkMuted)
+            )
+            let clampedX = min(max(cx, minX), maxX)
+            context.draw(resolved, at: CGPoint(x: clampedX, y: labelY), anchor: .center)
+        }
+    }
+
+    /// Lens 1: Volume vertical bars + 20D moving-average dashed antique-gold guide line + Premium emerald curve.
+    private nonisolated static func drawVolPremSeries(
+        context: inout GraphicsContext,
+        points: [CrossDaySessionPoint],
+        ma20Values: [Double],
+        avgVol: Double,
+        activeISO: String?,
+        palette: OptionPalette,
+        pLeft: CGFloat,
+        pTop: CGFloat,
+        w: CGFloat,
+        h: CGFloat
+    ) {
+        let count = points.count
+        let vols = points.map { max(0.0, OptionAnalyticsEngine.finite($0.totalVolumeTenK)) }
+        let prems = points.map { max(0.0, OptionAnalyticsEngine.finite($0.premiumBillions)) }
+        let maPeak = ma20Values.max() ?? 0.0
+        let volPeak = max(vols.max() ?? 100.0, maPeak)
+        let maxVol = max(1.0, volPeak * 1.12)
+
+        let maxPrem = max(1.0, (prems.max() ?? 10.0) * 1.14)
+        let minPrem = max(0.0, (prems.min() ?? 0.0) * 0.85)
+        let premSpan = max(1.0, maxPrem - minPrem)
+
+        // 1. Horizontal Gridlines
+        for step in 0...3 {
+            let frac = CGFloat(step) / 3.0
+            let y = pTop + frac * h
+            var gridPath = Path()
+            gridPath.move(to: CGPoint(x: pLeft, y: y))
+            gridPath.addLine(to: CGPoint(x: pLeft + w, y: y))
+            context.stroke(gridPath, with: .color(palette.chartGridline), lineWidth: 1)
+        }
+
+        // 2. Volume Vertical Bars (occupying lower 80% of plot height)
+        let barZoneH = h * 0.80
+        let slotStep = count > 1 ? (w / CGFloat(count)) : w
+        let barWidth = max(1.2, min(10.0, slotStep * 0.68))
+
+        for idx in 0..<count {
+            let vol = vols[idx]
+            let frac = CGFloat(OptionAnalyticsEngine.clamped(vol / maxVol, min: 0.02, max: 1.0))
+            let barH = max(2.0, frac * barZoneH)
+            let cx = crossDayXPos(for: idx, count: count, pLeft: pLeft, w: w)
+            let rect = CGRect(
+                x: cx - barWidth * 0.5,
+                y: pTop + h - barH,
+                width: barWidth,
+                height: barH
+            )
+            let isHotBar = vol >= avgVol * 1.08
+            let isCoolBar = vol <= avgVol * 0.90
+            let isActiveBar = (points[idx].dateISO == activeISO)
+
+            let barColor: Color
+            if isActiveBar {
+                barColor = palette.accentGold
+            } else if isHotBar {
+                barColor = palette.bullishTerracotta.opacity(palette.isDark ? 0.42 : 0.32)
+            } else if isCoolBar {
+                barColor = palette.bearishCobalt.opacity(palette.isDark ? 0.36 : 0.26)
+            } else {
+                barColor = palette.inkMuted.opacity(palette.isDark ? 0.32 : 0.22)
+            }
+
+            let cornerR = min(2.0, barWidth * 0.35)
+            context.fill(Path(roundedRect: rect, cornerRadius: cornerR), with: .color(barColor))
+        }
+
+        // 3. 20D Moving-Average Dashed Antique-Gold Guide Line (same Volume Y-axis scale)
+        var maPoints: [CGPoint] = []
+        maPoints.reserveCapacity(count)
+        for idx in 0..<count {
+            let maVal = idx < ma20Values.count ? max(0.0, OptionAnalyticsEngine.finite(ma20Values[idx])) : vols[idx]
+            let norm = CGFloat(OptionAnalyticsEngine.clamped(maVal / maxVol, min: 0.02, max: 1.0))
+            let maY = pTop + h - norm * barZoneH
+            let cx = crossDayXPos(for: idx, count: count, pLeft: pLeft, w: w)
+            maPoints.append(CGPoint(x: cx, y: maY))
+        }
+
+        if maPoints.count >= 2 {
+            var maPath = Path()
+            maPath.move(to: maPoints[0])
+            for idx in 1..<maPoints.count {
+                maPath.addLine(to: maPoints[idx])
+            }
+            context.stroke(
+                maPath,
+                with: .color(palette.accentGold),
+                style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round, dash: [5, 3.5])
+            )
+        }
+
+        // 4. Premium Notional Emerald Area & Solid Line
+        var premPoints: [CGPoint] = []
+        premPoints.reserveCapacity(count)
+        let premZoneH = h * 0.88
+        for idx in 0..<count {
+            let norm = OptionAnalyticsEngine.clamped((prems[idx] - minPrem) / premSpan, min: 0.0, max: 1.0)
+            let premY = pTop + CGFloat(1.0 - norm) * premZoneH
+            let cx = crossDayXPos(for: idx, count: count, pLeft: pLeft, w: w)
+            premPoints.append(CGPoint(x: cx, y: premY))
+        }
+
+        if premPoints.count >= 2 {
+            var areaPath = Path()
+            areaPath.move(to: CGPoint(x: premPoints[0].x, y: pTop + h))
+            for pt in premPoints {
+                areaPath.addLine(to: pt)
+            }
+            if let lastPt = premPoints.last {
+                areaPath.addLine(to: CGPoint(x: lastPt.x, y: pTop + h))
+            }
+            areaPath.closeSubpath()
+
+            context.fill(
+                areaPath,
+                with: .linearGradient(
+                    Gradient(colors: [
+                        palette.positiveEmerald.opacity(palette.isDark ? 0.16 : 0.12),
+                        palette.positiveEmerald.opacity(0.01)
+                    ]),
+                    startPoint: CGPoint(x: 0, y: pTop),
+                    endPoint: CGPoint(x: 0, y: pTop + h)
+                )
+            )
+
+            var linePath = Path()
+            linePath.move(to: premPoints[0])
+            for idx in 1..<premPoints.count {
+                linePath.addLine(to: premPoints[idx])
+            }
+            context.stroke(
+                linePath,
+                with: .color(palette.positiveEmerald),
+                style: StrokeStyle(lineWidth: 2.1, lineCap: .round, lineJoin: .round)
+            )
+        }
+
+        // 5. Active Crosshair & Dual Rings (Premium + 20D MA)
+        if let activeISO,
+           let activeIdx = points.firstIndex(where: { $0.dateISO == activeISO }),
+           activeIdx < premPoints.count,
+           activeIdx < maPoints.count {
+            let cx = crossDayXPos(for: activeIdx, count: count, pLeft: pLeft, w: w)
+            var crosshair = Path()
+            crosshair.move(to: CGPoint(x: cx, y: pTop))
+            crosshair.addLine(to: CGPoint(x: cx, y: pTop + h))
+            context.stroke(
+                crosshair,
+                with: .color(palette.accentGold.opacity(0.85)),
+                style: StrokeStyle(lineWidth: 1.2, dash: [3, 2])
+            )
+
+            let maPt = maPoints[activeIdx]
+            let maRect = CGRect(x: maPt.x - 3.8, y: maPt.y - 3.8, width: 7.6, height: 7.6)
+            context.fill(Path(ellipseIn: maRect), with: .color(palette.card))
+            context.stroke(Path(ellipseIn: maRect), with: .color(palette.accentGold), lineWidth: 2.0)
+
+            let pPt = premPoints[activeIdx]
+            let pRect = CGRect(x: pPt.x - 4.5, y: pPt.y - 4.5, width: 9.0, height: 9.0)
+            context.fill(Path(ellipseIn: pRect), with: .color(palette.card))
+            context.stroke(Path(ellipseIn: pRect), with: .color(palette.positiveEmerald), lineWidth: 2.2)
+        }
+    }
+
+    /// Lens 2: Call/Put Ratio curve with 1.00 neutral baseline & extreme heat fill.
+    private nonisolated static func drawCPDriftSeries(
+        context: inout GraphicsContext,
+        points: [CrossDaySessionPoint],
+        activeISO: String?,
+        palette: OptionPalette,
+        pLeft: CGFloat,
+        pTop: CGFloat,
+        w: CGFloat,
+        h: CGFloat
+    ) {
+        let count = points.count
+        let cps = points.map { max(0.1, OptionAnalyticsEngine.finite($0.cpRatio, fallback: 1.0)) }
+        let rawMax = cps.max() ?? 1.60
+        let rawMin = cps.min() ?? 0.80
+        let maxCP = max(1.45, rawMax + 0.12)
+        let minCP = max(0.25, min(0.75, rawMin - 0.10))
+        let cpSpan = max(0.30, maxCP - minCP)
+
+        func yPos(for cp: Double) -> CGFloat {
+            let norm = OptionAnalyticsEngine.clamped((cp - minCP) / cpSpan, min: 0.0, max: 1.0)
+            return pTop + CGFloat(1.0 - norm) * h
+        }
+
+        // 1. Horizontal Gridlines + Y-axis bounds
+        for step in 0...3 {
+            let frac = CGFloat(step) / 3.0
+            let y = pTop + frac * h
+            var gridPath = Path()
+            gridPath.move(to: CGPoint(x: pLeft, y: y))
+            gridPath.addLine(to: CGPoint(x: pLeft + w, y: y))
+            context.stroke(gridPath, with: .color(palette.chartGridline), lineWidth: 1)
+        }
+
+        let topLabel = context.resolve(
+            Text(String(format: "%.2f", maxCP))
+                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(palette.inkMuted)
+        )
+        context.draw(topLabel, at: CGPoint(x: pLeft - 5, y: pTop + 2), anchor: .trailing)
+
+        let botLabel = context.resolve(
+            Text(String(format: "%.2f", minCP))
+                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(palette.inkMuted)
+        )
+        context.draw(botLabel, at: CGPoint(x: pLeft - 5, y: pTop + h - 2), anchor: .trailing)
+
+        // 2. Neutral 1.00 Baseline
+        let neutralY = yPos(for: 1.00)
+        var neutralPath = Path()
+        neutralPath.move(to: CGPoint(x: pLeft, y: neutralY))
+        neutralPath.addLine(to: CGPoint(x: pLeft + w, y: neutralY))
+        context.stroke(
+            neutralPath,
+            with: .color(palette.accentGold.opacity(0.85)),
+            style: StrokeStyle(lineWidth: 1.2, dash: [5, 3])
+        )
+
+        let neutralLabel = context.resolve(
+            Text("1.00")
+                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(palette.isDark ? palette.accentGold : palette.accentGoldSoft)
+        )
+        context.draw(neutralLabel, at: CGPoint(x: pLeft - 5, y: neutralY), anchor: .trailing)
+
+        // Subtle extreme Call-heat guide hairline at 1.35 if inside Y bounds
+        if maxCP > 1.38 {
+            let heatY = yPos(for: 1.35)
+            var heatLine = Path()
+            heatLine.move(to: CGPoint(x: pLeft, y: heatY))
+            heatLine.addLine(to: CGPoint(x: pLeft + w, y: heatY))
+            context.stroke(
+                heatLine,
+                with: .color(palette.bullishTerracotta.opacity(0.32)),
+                style: StrokeStyle(lineWidth: 0.8, dash: [2.5, 3])
+            )
+        }
+
+        // 3. CP Coordinates
+        var cpCoords: [CGPoint] = []
+        cpCoords.reserveCapacity(count)
+        for idx in 0..<count {
+            let cx = crossDayXPos(for: idx, count: count, pLeft: pLeft, w: w)
+            cpCoords.append(CGPoint(x: cx, y: yPos(for: cps[idx])))
+        }
+
+        // 4. Extreme Heat & Defense Fill Against 1.00 Neutral Baseline
+        let bullWarmFill = palette.bullishTerracotta.opacity(palette.isDark ? 0.16 : 0.12)
+        let bullHotFill = palette.bullishTerracotta.opacity(palette.isDark ? 0.30 : 0.24)
+        let bearCoolFill = palette.bearishCobalt.opacity(palette.isDark ? 0.15 : 0.11)
+        let bearColdFill = palette.bearishCobalt.opacity(palette.isDark ? 0.28 : 0.22)
+
+        if count >= 2 {
+            for idx in 1..<count {
+                let p0 = cpCoords[idx - 1]
+                let p1 = cpCoords[idx]
+                let v0 = cps[idx - 1]
+                let v1 = cps[idx]
+                let d0 = v0 - 1.0
+                let d1 = v1 - 1.0
+                let base0 = CGPoint(x: p0.x, y: neutralY)
+                let base1 = CGPoint(x: p1.x, y: neutralY)
+
+                let crosses = (d0 > 0.0 && d1 < 0.0) || (d0 < 0.0 && d1 > 0.0)
+                if crosses {
+                    let denom = max(1e-6, abs(d0) + abs(d1))
+                    let frac = CGFloat(abs(d0) / denom)
+                    let crossX = p0.x + frac * (p1.x - p0.x)
+                    let crossPt = CGPoint(x: crossX, y: neutralY)
+
+                    var leftTri = Path()
+                    leftTri.move(to: base0)
+                    leftTri.addLine(to: p0)
+                    leftTri.addLine(to: crossPt)
+                    leftTri.closeSubpath()
+                    let leftColor = d0 >= 0.0 ? (v0 >= 1.35 ? bullHotFill : bullWarmFill) : (v0 <= 0.85 ? bearColdFill : bearCoolFill)
+                    context.fill(leftTri, with: .color(leftColor))
+
+                    var rightTri = Path()
+                    rightTri.move(to: crossPt)
+                    rightTri.addLine(to: p1)
+                    rightTri.addLine(to: base1)
+                    rightTri.closeSubpath()
+                    let rightColor = d1 >= 0.0 ? (v1 >= 1.35 ? bullHotFill : bullWarmFill) : (v1 <= 0.85 ? bearColdFill : bearCoolFill)
+                    context.fill(rightTri, with: .color(rightColor))
+                } else {
+                    var quad = Path()
+                    quad.move(to: base0)
+                    quad.addLine(to: p0)
+                    quad.addLine(to: p1)
+                    quad.addLine(to: base1)
+                    quad.closeSubpath()
+
+                    let avgSeg = (v0 + v1) * 0.5
+                    let segFill: Color
+                    if avgSeg >= 1.35 {
+                        segFill = bullHotFill
+                    } else if avgSeg >= 1.0 {
+                        segFill = bullWarmFill
+                    } else if avgSeg <= 0.85 {
+                        segFill = bearColdFill
+                    } else {
+                        segFill = bearCoolFill
+                    }
+                    context.fill(quad, with: .color(segFill))
+                }
+            }
+
+            // 5. Crisp CP Curve Stroke
+            for idx in 1..<count {
+                var seg = Path()
+                seg.move(to: cpCoords[idx - 1])
+                seg.addLine(to: cpCoords[idx])
+                let segColor = cps[idx] >= 1.0 ? palette.bullishTerracotta : palette.bearishCobalt
+                context.stroke(
+                    seg,
+                    with: .color(segColor),
+                    style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round)
+                )
+            }
+        }
+
+        // 6. Active Crosshair & CP Marker Ring
+        if let activeISO,
+           let activeIdx = points.firstIndex(where: { $0.dateISO == activeISO }),
+           activeIdx < cpCoords.count {
+            let pt = cpCoords[activeIdx]
+            var crosshair = Path()
+            crosshair.move(to: CGPoint(x: pt.x, y: pTop))
+            crosshair.addLine(to: CGPoint(x: pt.x, y: pTop + h))
+            context.stroke(
+                crosshair,
+                with: .color(palette.accentGold.opacity(0.85)),
+                style: StrokeStyle(lineWidth: 1.2, dash: [3, 2])
+            )
+
+            let ringColor = cps[activeIdx] >= 1.0 ? palette.bullishTerracotta : palette.bearishCobalt
+            let ringRect = CGRect(x: pt.x - 4.5, y: pt.y - 4.5, width: 9.0, height: 9.0)
+            context.fill(Path(ellipseIn: ringRect), with: .color(palette.card))
+            context.stroke(Path(ellipseIn: ringRect), with: .color(ringColor), lineWidth: 2.3)
+        }
+    }
+
+    /// Lens 3: Single-Stock vs Index+ETF structural share area ribbon (0%...100%).
+    private nonisolated static func drawStockShareSeries(
+        context: inout GraphicsContext,
+        points: [CrossDaySessionPoint],
+        activeISO: String?,
+        palette: OptionPalette,
+        pLeft: CGFloat,
+        pTop: CGFloat,
+        w: CGFloat,
+        h: CGFloat
+    ) {
+        let count = points.count
+
+        var stockCoords: [CGPoint] = []
+        var etfSeamCoords: [CGPoint] = []
+        stockCoords.reserveCapacity(count)
+        etfSeamCoords.reserveCapacity(count)
+
+        for idx in 0..<count {
+            let pt = points[idx]
+            let stk = max(0.0, OptionAnalyticsEngine.finite(pt.stockSharePct))
+            let etf = max(0.0, OptionAnalyticsEngine.finite(pt.etfSharePct))
+            let idxShare = max(0.0, OptionAnalyticsEngine.finite(pt.indexSharePct))
+            let sum = stk + etf + idxShare
+            let stkFrac = sum > 1e-6 ? OptionAnalyticsEngine.clamped(stk / sum, min: 0.0, max: 1.0) : 0.5
+            let stkEtfFrac = sum > 1e-6 ? OptionAnalyticsEngine.clamped((stk + etf) / sum, min: stkFrac, max: 1.0) : 0.85
+
+            let cx = crossDayXPos(for: idx, count: count, pLeft: pLeft, w: w)
+            let stkY = pTop + CGFloat(1.0 - stkFrac) * h
+            let seamY = pTop + CGFloat(1.0 - stkEtfFrac) * h
+            stockCoords.append(CGPoint(x: cx, y: stkY))
+            etfSeamCoords.append(CGPoint(x: cx, y: seamY))
+        }
+
+        // 1. Structural Stacked Area Ribbons
+        if count >= 2 {
+            // Bottom Ribbon: Single-Stock Share (0% -> stockShare)
+            var stockArea = Path()
+            stockArea.move(to: CGPoint(x: stockCoords[0].x, y: pTop + h))
+            for pt in stockCoords {
+                stockArea.addLine(to: pt)
+            }
+            if let lastPt = stockCoords.last {
+                stockArea.addLine(to: CGPoint(x: lastPt.x, y: pTop + h))
+            }
+            stockArea.closeSubpath()
+
+            context.fill(
+                stockArea,
+                with: .linearGradient(
+                    Gradient(colors: [
+                        palette.bullishTerracotta.opacity(palette.isDark ? 0.34 : 0.26),
+                        palette.bullishTerracotta.opacity(palette.isDark ? 0.14 : 0.10)
+                    ]),
+                    startPoint: CGPoint(x: 0, y: pTop + h * 0.35),
+                    endPoint: CGPoint(x: 0, y: pTop + h)
+                )
+            )
+
+            // Top Ribbon: Index + ETF Share (stockShare -> 100%)
+            var idxEtfArea = Path()
+            idxEtfArea.move(to: CGPoint(x: stockCoords[0].x, y: pTop))
+            if let lastPt = stockCoords.last {
+                idxEtfArea.addLine(to: CGPoint(x: lastPt.x, y: pTop))
+            }
+            for pt in stockCoords.reversed() {
+                idxEtfArea.addLine(to: pt)
+            }
+            idxEtfArea.closeSubpath()
+
+            context.fill(
+                idxEtfArea,
+                with: .linearGradient(
+                    Gradient(colors: [
+                        palette.bearishCobalt.opacity(palette.isDark ? 0.26 : 0.20),
+                        palette.bearishCobalt.opacity(palette.isDark ? 0.10 : 0.07)
+                    ]),
+                    startPoint: CGPoint(x: 0, y: pTop),
+                    endPoint: CGPoint(x: 0, y: pTop + h * 0.65)
+                )
+            )
+
+            // Subtle internal seam separating ETF vs Index inside upper ribbon
+            var seamPath = Path()
+            seamPath.move(to: etfSeamCoords[0])
+            for idx in 1..<count {
+                seamPath.addLine(to: etfSeamCoords[idx])
+            }
+            context.stroke(
+                seamPath,
+                with: .color(palette.bearishCobalt.opacity(0.45)),
+                style: StrokeStyle(lineWidth: 1.0, dash: [3, 3])
+            )
+        }
+
+        // 2. Horizontal Gridlines + Y-axis Percentage Labels (100%, 50%, 0%)
+        let marks: [(frac: CGFloat, text: String, isMid: Bool)] = [
+            (0.0, "100%", false),
+            (0.5, "50%", true),
+            (1.0, "0%", false)
+        ]
+        for mark in marks {
+            let y = pTop + mark.frac * h
+            var line = Path()
+            line.move(to: CGPoint(x: pLeft, y: y))
+            line.addLine(to: CGPoint(x: pLeft + w, y: y))
+            if mark.isMid {
+                context.stroke(
+                    line,
+                    with: .color(palette.accentGold.opacity(0.85)),
+                    style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])
+                )
+            } else {
+                context.stroke(line, with: .color(palette.chartGridline), lineWidth: 1)
+            }
+
+            let labelColor = mark.isMid ? (palette.isDark ? palette.accentGold : palette.accentGoldSoft) : palette.inkMuted
+            let labelWeight: Font.Weight = mark.isMid ? .bold : .medium
+            let resolved = context.resolve(
+                Text(mark.text)
+                    .font(.system(size: 9.5, weight: labelWeight, design: .monospaced))
+                    .foregroundStyle(labelColor)
+            )
+            context.draw(resolved, at: CGPoint(x: pLeft - 5, y: y), anchor: .trailing)
+        }
+
+        // 3. Single-Stock Boundary Ridge Line
+        if stockCoords.count >= 2 {
+            var ridge = Path()
+            ridge.move(to: stockCoords[0])
+            for idx in 1..<stockCoords.count {
+                ridge.addLine(to: stockCoords[idx])
+            }
+            context.stroke(
+                ridge,
+                with: .color(palette.bullishTerracotta),
+                style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round)
+            )
+        }
+
+        // 4. Active Crosshair & Single-Stock Ridge Ring
+        if let activeISO,
+           let activeIdx = points.firstIndex(where: { $0.dateISO == activeISO }),
+           activeIdx < stockCoords.count {
+            let pt = stockCoords[activeIdx]
+            var crosshair = Path()
+            crosshair.move(to: CGPoint(x: pt.x, y: pTop))
+            crosshair.addLine(to: CGPoint(x: pt.x, y: pTop + h))
+            context.stroke(
+                crosshair,
+                with: .color(palette.accentGold.opacity(0.85)),
+                style: StrokeStyle(lineWidth: 1.2, dash: [3, 2])
+            )
+
+            let ringRect = CGRect(x: pt.x - 4.5, y: pt.y - 4.5, width: 9.0, height: 9.0)
+            context.fill(Path(ellipseIn: ringRect), with: .color(palette.card))
+            context.stroke(Path(ellipseIn: ringRect), with: .color(palette.bullishTerracotta), lineWidth: 2.3)
         }
     }
 

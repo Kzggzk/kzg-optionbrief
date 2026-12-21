@@ -56,11 +56,20 @@ final class OptionBriefUITests: XCTestCase {
         let window = app.windows.firstMatch
         // x = 0.32 stays safely inside the main lens pane on both iPhone and iPad Dual-Pane
         let startY: CGFloat = 0.78
-        let endY: CGFloat = max(0.28, startY - distanceFraction)
+        let endY: CGFloat = max(0.24, startY - distanceFraction)
         let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: startY))
         let end = window.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: endY))
         start.press(forDuration: 0.05, thenDragTo: end)
         settleUI(seconds: 0.35)
+    }
+
+    @MainActor
+    private func safeTap(_ element: XCUIElement) {
+        if element.isHittable {
+            element.tap()
+        } else {
+            element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
     }
 
     @MainActor
@@ -107,14 +116,10 @@ final class OptionBriefUITests: XCTestCase {
             }
         }
 
-        if target.isHittable {
-            target.tap()
-        } else {
-            target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        }
+        safeTap(target)
     }
 
-    // MARK: - 1. Light Ivory ZH — All 6 Lenses + Calendar + Symbol Focus (Real UI Navigation)
+    // MARK: - 1. Light Ivory ZH — All 6 Lenses + Rotation Trails + Calendar + Symbol Focus (Real UI Navigation)
 
     @MainActor
     func test01LightIvoryZHSixLensesCalendarAndSymbolFocus() {
@@ -176,30 +181,44 @@ final class OptionBriefUITests: XCTestCase {
         settleUI(seconds: 0.7)
         capture("06_rotation_zh_light", from: app)
 
-        // 07: Trading Calendar Sheet (real masthead date tap)
+        // 06b: 1 bounded swipeUp to visually inspect collision-repelled Rotation Scatter velocity trails & centroids
+        scrollMainPaneUp(in: app, distanceFraction: isRunningOnPad(app) ? 0.38 : 0.54)
+        let scatterCanvas = app.descendants(matching: .any).matching(identifier: "rotation_scatter_canvas").firstMatch
+        let winHeight = max(app.windows.firstMatch.frame.height, 640.0)
+        if scatterCanvas.exists == false || scatterCanvas.frame.maxY > winHeight * 0.96 {
+            scrollMainPaneUp(in: app, distanceFraction: 0.24)
+        }
+        settleUI(seconds: 0.55)
+        capture("06b_rotation_scatter_trails", from: app)
+
+        // 07: Trading Calendar Sheet (real masthead date tap) — verify iOS 26 calendar_close_btn discoverability
         let dateBtn = app.buttons["masthead_date_btn"]
         XCTAssertTrue(dateBtn.waitForExistence(timeout: 8))
-        dateBtn.tap()
+        safeTap(dateBtn)
         let calClose = app.buttons["calendar_close_btn"]
-        XCTAssertTrue(calClose.waitForExistence(timeout: 10))
+        XCTAssertTrue(calClose.waitForExistence(timeout: 10), "calendar_close_btn must be discoverable in TradingCalendarSheet")
         settleUI(seconds: 0.65)
         capture("07_calendar_sheet", from: app)
-        calClose.tap()
-        for _ in 0..<10 {
+        safeTap(calClose)
+        for _ in 0..<12 {
             if calClose.exists == false { break }
             settleUI(seconds: 0.15)
         }
         settleUI(seconds: 0.35)
 
-        // 08: Symbol Focus Sheet (real focused symbol pill tap)
+        // 08: Symbol Focus Sheet (real focused symbol pill tap) — inspect Symbol Lens 2.0 + Peer Rank card
         let focusPill = app.buttons["focused_symbol_pill"]
         XCTAssertTrue(focusPill.waitForExistence(timeout: 8))
-        focusPill.tap()
+        safeTap(focusPill)
         let focusClose = app.buttons["symbol_focus_close_btn"]
-        XCTAssertTrue(focusClose.waitForExistence(timeout: 10))
+        XCTAssertTrue(focusClose.waitForExistence(timeout: 10), "symbol_focus_close_btn must be discoverable in SymbolFocusSheet")
         settleUI(seconds: 0.7)
         capture("08_symbol_focus", from: app)
-        focusClose.tap()
+        safeTap(focusClose)
+        for _ in 0..<12 {
+            if focusClose.exists == false { break }
+            settleUI(seconds: 0.15)
+        }
     }
 
     // MARK: - 2. Light Ivory ZH — Option Chain, Payoff Lab, Export Studio & Massive Settings Sheets

@@ -511,7 +511,11 @@ public struct MassiveSettingsSheet: View {
                         .font(OptionTypography.bodyMedium)
                         .foregroundStyle(palette.inkPrimary)
                     Spacer()
-                    EditorialBadge("v1.00", tone: .gold, isMonospaced: true)
+                    EditorialBadge(
+                        viewModel.changelog.first.map { "v\($0.version)" } ?? "v1.03",
+                        tone: .gold,
+                        isMonospaced: true
+                    )
                     Image(systemName: "chevron.right")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(palette.inkMuted)
@@ -1852,7 +1856,9 @@ public enum OptionReportRenderer: Sendable {
         let mastheadHeight: CGFloat = 72.0 + 20.0                                      // Masthead
         let indexRowsHeight: CGFloat = CGFloat(max(1, indexRows.count)) * 28.0
         let indexHeight: CGFloat = 78.0 + indexRowsHeight                              // Index Options (26 + 28 + 24 + rows)
-        let intradayHeight: CGFloat = 26.0 + 162.0 + 24.0                              // Intraday Distribution
+        let intradayChartHeight: CGFloat = 178.0
+        let intradayHeaderAndChart: CGFloat = 26.0 + intradayChartHeight
+        let intradayHeight: CGFloat = intradayHeaderAndChart + 30.0                    // Intraday Distribution (+22pt legend room)
         let heatmapRowsHeight: CGFloat = CGFloat(max(1, heatmapRows.count)) * heatRowH
         let heatmapHeight: CGFloat = 76.0 + heatmapRowsHeight                          // Top 15 Heatmap (26 + 24 + 26 + rows)
         let etfRowsHeight: CGFloat = CGFloat(max(1, etfRows.count)) * rowH
@@ -1960,10 +1966,11 @@ public enum OptionReportRenderer: Sendable {
             drawIntradayBarChart(
                 cg: cg,
                 buckets: snapshot.intradayBuckets,
-                rect: CGRect(x: margin, y: y, width: contentW, height: 156),
+                rect: CGRect(x: margin, y: y, width: contentW, height: intradayChartHeight),
                 language: language
             )
-            y += 186.0
+            let intradayAdvance: CGFloat = intradayChartHeight + 30.0
+            y += intradayAdvance
 
             // --- Section 3: Intraday Heatmap Top 15 (15 × 13) ---
             drawSectionHeader(
@@ -2515,45 +2522,54 @@ public enum OptionReportRenderer: Sendable {
         language: AppLanguage
     ) {
         guard buckets.isEmpty == false else { return }
+        let isWideSheet = rect.width > 800
         let maxVol = max(1.0, buckets.map { max(0.0, OptionAnalyticsEngine.finite($0.volumeTenK)) }.max() ?? 1.0)
-        let topPad: CGFloat = 18
-        let bottomPad: CGFloat = 24
-        let barAreaH = max(20, rect.height - topPad - bottomPad)
+        let topPad: CGFloat = 18.0
+        let bottomPad: CGFloat = isWideSheet ? 46.0 : 24.0
+        let availableH: CGFloat = rect.height - topPad
+        let barAreaH = max(20.0, availableH - bottomPad)
         let slotW = rect.width / CGFloat(buckets.count)
-        let barW = max(8, slotW * 0.68)
+        let barW = max(8.0, slotW * 0.68)
+        let axisY: CGFloat = rect.minY + topPad + barAreaH
+        let slotLabelY: CGFloat = axisY + 4.0
+        let slotLabelH: CGFloat = 13.0
 
         for (idx, bucket) in buckets.enumerated() {
             let vol = max(0.0, OptionAnalyticsEngine.finite(bucket.volumeTenK))
-            let barH = max(3, CGFloat(vol / maxVol) * barAreaH)
-            let bx = rect.minX + CGFloat(idx) * slotW + (slotW - barW) * 0.5
-            let by = rect.minY + topPad + (barAreaH - barH)
+            let barH = max(3.0, CGFloat(vol / maxVol) * barAreaH)
+            let slotX: CGFloat = rect.minX + CGFloat(idx) * slotW
+            let bx: CGFloat = slotX + (slotW - barW) * 0.5
+            let by: CGFloat = axisY - barH
             fillRect(cg: cg, rect: CGRect(x: bx, y: by, width: barW, height: barH), color: cobaltBarColor)
 
-            let valFontSize: CGFloat = rect.width > 800 ? 10.5 : 7.0
-            let lblFontSize: CGFloat = rect.width > 800 ? 10.5 : 7.0
+            let valFontSize: CGFloat = isWideSheet ? 10.5 : 7.0
+            let lblFontSize: CGFloat = isWideSheet ? 10.5 : 7.0
+            let valY: CGFloat = max(rect.minY, by - 15.0)
             drawText(
                 formatComma1(vol),
-                in: CGRect(x: rect.minX + CGFloat(idx) * slotW, y: max(rect.minY, by - 15), width: slotW, height: 14),
+                in: CGRect(x: slotX, y: valY, width: slotW, height: 14.0),
                 font: .monospacedDigitSystemFont(ofSize: valFontSize, weight: .semibold),
                 color: cobaltBarColor,
                 alignment: .center
             )
             drawText(
                 bucket.slot,
-                in: CGRect(x: rect.minX + CGFloat(idx) * slotW, y: rect.minY + topPad + barAreaH + 5, width: slotW, height: 14),
+                in: CGRect(x: slotX, y: slotLabelY, width: slotW, height: slotLabelH),
                 font: .monospacedDigitSystemFont(ofSize: lblFontSize, weight: .regular),
                 color: secondaryInk,
                 alignment: .center
             )
         }
-        drawHorizontalRule(cg: cg, x: rect.minX, y: rect.minY + topPad + barAreaH, width: rect.width, thickness: 0.7)
-        if rect.width > 800 {
-            let legendX = rect.maxX - 110
-            let legendY = rect.maxY - 12
-            fillRect(cg: cg, rect: CGRect(x: legendX, y: legendY + 2, width: 9, height: 9), color: cobaltBarColor)
+        drawHorizontalRule(cg: cg, x: rect.minX, y: axisY, width: rect.width, thickness: 0.7)
+        if isWideSheet {
+            let legendW: CGFloat = 122.0
+            let legendX: CGFloat = rect.maxX - legendW
+            let slotLabelBottom: CGFloat = slotLabelY + slotLabelH
+            let legendY: CGFloat = slotLabelBottom + 16.0
+            fillRect(cg: cg, rect: CGRect(x: legendX, y: legendY + 2.0, width: 9.0, height: 9.0), color: cobaltBarColor)
             drawText(
                 L10n.ReportText.colVolumeUnit(language),
-                in: CGRect(x: legendX + 13, y: legendY, width: 100, height: 14),
+                in: CGRect(x: legendX + 13.0, y: legendY, width: legendW - 13.0, height: 13.0),
                 font: .systemFont(ofSize: 10.5, weight: .medium),
                 color: secondaryInk,
                 alignment: .left
