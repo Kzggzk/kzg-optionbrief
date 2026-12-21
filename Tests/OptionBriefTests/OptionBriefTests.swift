@@ -4543,4 +4543,580 @@ final class OptionBriefTests: XCTestCase {
         XCTAssertEqual(vm.changelog.first?.id, "v1.10")
         XCTAssertEqual(vm.changelog.last?.id, "v1.00")
     }
+
+    // MARK: - 11. Live Massive.com Precision Patch Regressions (v1.10 Build #12)
+
+    func testParseMassiveOptionChainLiveOffHoursPreviousCloseAndMissingSpotFallback() throws {
+        let anchorNow = try makeUTCDate(year: 2026, month: 12, day: 21)
+        let refSpot = EmbeddedOptionBaseline.referenceSpotPrice(for: "NVDA")
+        let refIV = EmbeddedOptionBaseline.referenceImpliedVol(for: "NVDA")
+
+        // Exact live off-hours Massive /v3/snapshot/options/NVDA schema:
+        // day: {"previous_close": 0.19, "volume": 0}, underlying_asset: {"ticker": "NVDA"} (no price),
+        // no last_quote / last_trade / break_even_price, and contracts with empty greeks: {}
+        let liveOffHoursJSON = Data("""
+        {
+          "status": "OK",
+          "request_id": "live-nvda-offhours-001",
+          "results": [
+            {
+              "details": {
+                "ticker": "O:NVDA261221C00150000",
+                "contract_type": "call",
+                "expiration_date": "2026-12-21",
+                "strike_price": 150.0
+              },
+              "day": {
+                "previous_close": 0.19,
+                "volume": 0
+              },
+              "greeks": {
+                "delta": 0.083746,
+                "gamma": 0.030492,
+                "theta": -0.508935,
+                "vega": 0.011931
+              },
+              "implied_volatility": 0.772255,
+              "open_interest": 13326,
+              "underlying_asset": {
+                "ticker": "NVDA"
+              }
+            },
+            {
+              "details": {
+                "ticker": "O:NVDA261221C00140000",
+                "contract_type": "call",
+                "expiration_date": "2026-12-21",
+                "strike_price": 140.0
+              },
+              "day": {
+                "volume": 0
+              },
+              "greeks": {},
+              "open_interest": 5200,
+              "underlying_asset": {
+                "ticker": "NVDA"
+              }
+            },
+            {
+              "details": {
+                "ticker": "O:NVDA261221P00140000",
+                "contract_type": "put",
+                "expiration_date": "2026-12-21",
+                "strike_price": 140.0
+              },
+              "day": {
+                "close": 0.0,
+                "previous_close": 1.45,
+                "volume": 0
+              },
+              "greeks": {},
+              "open_interest": 8400,
+              "underlying_asset": {
+                "ticker": "NVDA"
+              }
+            }
+          ]
+        }
+        """.utf8)
+
+        let res = try MassiveAPIService.parseMassiveOptionChainResponse(
+            symbol: "NVDA",
+            data: liveOffHoursJSON,
+            sourceMode: .massiveDirect,
+            upstreamHost: "api.massive.com",
+            now: anchorNow
+        )
+
+        XCTAssertEqual(res.contracts.count, 3)
+        XCTAssertEqual(res.underlyingPrice, refSpot, accuracy: 0.01)
+        XCTAssertGreaterThan(res.underlyingPrice, 0.0)
+
+        let topCall = try XCTUnwrap(res.contracts.first(where: { $0.contractTicker == "O:NVDA261221C00150000" }))
+        XCTAssertEqual(topCall.last, 0.19, accuracy: 1e-6)
+        XCTAssertEqual(topCall.midPrice, 0.19, accuracy: 1e-6)
+        XCTAssertEqual(topCall.breakEven, 150.19, accuracy: 1e-4)
+        XCTAssertEqual(topCall.delta, 0.083746, accuracy: 1e-6)
+        XCTAssertEqual(topCall.gamma, 0.030492, accuracy: 1e-6)
+        XCTAssertEqual(topCall.impliedVol, 0.772255, accuracy: 1e-6)
+        XCTAssertEqual(topCall.underlyingPrice, refSpot, accuracy: 0.01)
+
+        let atmEmptyGreeksCall = try XCTUnwrap(res.contracts.first(where: { $0.contractTicker == "O:NVDA261221C00140000" }))
+        XCTAssertGreaterThan(atmEmptyGreeksCall.last, 0.0)
+        XCTAssertGreaterThan(atmEmptyGreeksCall.midPrice, 0.0)
+        XCTAssertEqual(atmEmptyGreeksCall.impliedVol, refIV, accuracy: 1e-6)
+        XCTAssertGreaterThan(atmEmptyGreeksCall.delta, 0.0)
+        XCTAssertLessThan(atmEmptyGreeksCall.delta, 1.0)
+        XCTAssertGreaterThan(atmEmptyGreeksCall.gamma, 0.0)
+        XCTAssertGreaterThan(atmEmptyGreeksCall.vega, 0.0)
+        XCTAssertGreaterThan(atmEmptyGreeksCall.breakEven, 140.0)
+
+        let zeroClosePut = try XCTUnwrap(res.contracts.first(where: { $0.contractTicker == "O:NVDA261221P00140000" }))
+        XCTAssertEqual(zeroClosePut.last, 1.45, accuracy: 1e-6)
+        XCTAssertEqual(zeroClosePut.midPrice, 1.45, accuracy: 1e-6)
+        XCTAssertEqual(zeroClosePut.breakEven, 138.55, accuracy: 1e-4)
+        XCTAssertLessThan(zeroClosePut.delta, 0.0)
+        XCTAssertGreaterThan(zeroClosePut.delta, -1.0)
+        XCTAssertGreaterThan(zeroClosePut.gamma, 0.0)
+        XCTAssertGreaterThan(zeroClosePut.vega, 0.0)
+    }
+
+    func testParseProxyOptionChainZeroSpotAndEmptyZeroGreeksFallsBackToBaselineAndBS() throws {
+        let anchorNow = try makeUTCDate(year: 2026, month: 12, day: 21)
+        let refSpot = EmbeddedOptionBaseline.referenceSpotPrice(for: "NVDA")
+        let refIV = EmbeddedOptionBaseline.referenceImpliedVol(for: "NVDA")
+
+        let proxyZeroSpotJSON = Data("""
+        {
+          "status": "OK",
+          "symbol": "NVDA",
+          "underlying_price": 0.0,
+          "upstream": "api.massive.com",
+          "contracts": [
+            {
+              "contract_ticker": "O:NVDA261226C00140000",
+              "expiration_date": "2026-12-26",
+              "contract_type": "call",
+              "strike_price": 140.0,
+              "bid": 0.0,
+              "ask": 0.0,
+              "last": 0.19,
+              "midpoint": 0.19,
+              "volume": 0,
+              "open_interest": 9500,
+              "implied_volatility": 0.0,
+              "break_even_price": 140.19,
+              "underlying_price": 0.0,
+              "greeks": {}
+            },
+            {
+              "contract_ticker": "O:NVDA270115P00140000",
+              "expiration_date": "2027-01-15",
+              "contract_type": "put",
+              "strike_price": 140.0,
+              "bid": 0.0,
+              "ask": 0.0,
+              "last": 0.0,
+              "midpoint": 0.0,
+              "volume": 0,
+              "open_interest": 4100,
+              "implied_volatility": 0.0,
+              "break_even_price": 140.0,
+              "underlying_price": 0.0,
+              "greeks": {
+                "delta": 0.0,
+                "gamma": 0.0,
+                "theta": 0.0,
+                "vega": 0.0
+              }
+            }
+          ]
+        }
+        """.utf8)
+
+        let res = try MassiveAPIService.parseProxyOptionChainResponse(
+            symbol: "NVDA",
+            data: proxyZeroSpotJSON,
+            upstreamHost: "sg-proxy",
+            now: anchorNow
+        )
+
+        XCTAssertEqual(res.underlyingPrice, refSpot, accuracy: 0.01)
+        XCTAssertGreaterThan(res.underlyingPrice, 0.0)
+        XCTAssertEqual(res.contracts.count, 2)
+
+        let callItem = try XCTUnwrap(res.contracts.first(where: { $0.contractTicker == "O:NVDA261226C00140000" }))
+        XCTAssertEqual(callItem.underlyingPrice, refSpot, accuracy: 0.01)
+        XCTAssertEqual(callItem.last, 0.19, accuracy: 1e-6)
+        XCTAssertEqual(callItem.breakEven, 140.19, accuracy: 1e-4)
+        XCTAssertEqual(callItem.impliedVol, refIV, accuracy: 1e-6)
+        XCTAssertGreaterThan(callItem.delta, 0.0)
+        XCTAssertLessThan(callItem.delta, 1.0)
+        XCTAssertGreaterThan(callItem.gamma, 0.0)
+        XCTAssertLessThan(callItem.theta, 0.0)
+        XCTAssertGreaterThan(callItem.vega, 0.0)
+
+        let putItem = try XCTUnwrap(res.contracts.first(where: { $0.contractTicker == "O:NVDA270115P00140000" }))
+        XCTAssertEqual(putItem.underlyingPrice, refSpot, accuracy: 0.01)
+        XCTAssertGreaterThan(putItem.last, 0.0)
+        XCTAssertEqual(putItem.impliedVol, refIV, accuracy: 1e-6)
+        XCTAssertLessThan(putItem.delta, 0.0)
+        XCTAssertGreaterThan(putItem.delta, -1.0)
+        XCTAssertGreaterThan(putItem.gamma, 0.0)
+        XCTAssertGreaterThan(putItem.vega, 0.0)
+        XCTAssertLessThan(putItem.breakEven, 140.0)
+    }
+
+    func testParseMarketStatusResponseLiveOvernightExtendedHoursPayload() throws {
+        let liveOvernightJSON = Data("""
+        {
+          "afterHours": false,
+          "earlyHours": false,
+          "overnight": true,
+          "market": "extended-hours",
+          "serverTime": "2026-12-21T01:19:57-05:00",
+          "exchanges": { "nasdaq": "extended-hours", "nyse": "extended-hours" },
+          "indicesGroups": { "s_and_p": "closed" }
+        }
+        """.utf8)
+
+        let parsed = try MassiveAPIService.parseMarketStatusResponse(data: liveOvernightJSON)
+        XCTAssertTrue(parsed.isLiveConnected)
+        XCTAssertTrue(parsed.afterHours)
+        XCTAssertFalse(parsed.earlyHours)
+        XCTAssertEqual(parsed.serverTimeISO, "2026-12-21T01:19:57-05:00")
+        XCTAssertTrue(parsed.market.lowercased().contains("extended-hours"))
+        XCTAssertTrue(parsed.market.lowercased().contains("overnight"))
+
+        let closedOvernight = try MassiveAPIService.parseMarketStatusResponse(
+            data: Data("""
+            { "market": "closed", "afterHours": false, "earlyHours": false, "overnight": true }
+            """.utf8)
+        )
+        XCTAssertEqual(closedOvernight.market, "overnight")
+        XCTAssertTrue(closedOvernight.afterHours)
+
+        let bareOvernight = try MassiveAPIService.parseMarketStatusResponse(
+            data: Data("""
+            { "overnight": true }
+            """.utf8)
+        )
+        XCTAssertEqual(bareOvernight.market, "overnight")
+        XCTAssertTrue(bareOvernight.afterHours)
+    }
+
+    func testParseStockSnapshotSpotResponsePriorityFallbackChain() throws {
+        // 1. lastTrade.p takes top priority
+        let withLastTrade = Data("""
+        { "status": "OK", "ticker": { "lastTrade": { "p": 143.55 }, "min": { "c": 142.99 }, "day": { "c": 142.10 }, "prevDay": { "c": 141.22 } } }
+        """.utf8)
+        XCTAssertEqual(try XCTUnwrap(MassiveAPIService.parseStockSnapshotSpotResponse(data: withLastTrade)), 143.55, accuracy: 1e-6)
+
+        // 2. Live NVDA schema: lastTrade omitted, min.c = 142.99 beats day.c = 0 and prevDay.c = 141.22
+        let liveMinFallback = Data("""
+        { "status": "OK", "ticker": { "min": { "c": 142.99 }, "day": { "c": 0 }, "prevDay": { "c": 141.22 } } }
+        """.utf8)
+        XCTAssertEqual(try XCTUnwrap(MassiveAPIService.parseStockSnapshotSpotResponse(data: liveMinFallback)), 142.99, accuracy: 1e-6)
+
+        // 3. day.c fallback when min.c == 0
+        let dayFallback = Data("""
+        { "status": "OK", "ticker": { "lastTrade": { "p": 0 }, "min": { "c": 0 }, "day": { "c": 142.10 }, "prevDay": { "c": 141.22 } } }
+        """.utf8)
+        XCTAssertEqual(try XCTUnwrap(MassiveAPIService.parseStockSnapshotSpotResponse(data: dayFallback)), 142.10, accuracy: 1e-6)
+
+        // 4. prevDay.c fallback when min.c & day.c are absent/zero
+        let prevDayFallback = Data("""
+        { "status": "OK", "ticker": { "day": { "c": 0.0 }, "prevDay": { "c": 141.22 } } }
+        """.utf8)
+        XCTAssertEqual(try XCTUnwrap(MassiveAPIService.parseStockSnapshotSpotResponse(data: prevDayFallback)), 141.22, accuracy: 1e-6)
+
+        // 5. All zero or malformed returns nil
+        XCTAssertNil(MassiveAPIService.parseStockSnapshotSpotResponse(data: Data("""
+        { "status": "OK", "ticker": { "day": { "c": 0.0 }, "prevDay": { "c": -1.0 } } }
+        """.utf8)))
+        XCTAssertNil(MassiveAPIService.parseStockSnapshotSpotResponse(data: Data("{invalid".utf8)))
+    }
+
+    func testDirectFetchOptionChainLiveStockSnapshotSpotFallbackAnd403Resilience() async throws {
+        defer { MockMassiveURLStubStore.shared.clear() }
+
+        let optionsOffHoursNVDA = Data("""
+        {
+          "status": "OK",
+          "results": [
+            {
+              "details": {
+                "ticker": "O:NVDA261226C00143000",
+                "contract_type": "call",
+                "expiration_date": "2026-12-26",
+                "strike_price": 143.0
+              },
+              "day": { "previous_close": 0.19, "volume": 0 },
+              "greeks": {},
+              "open_interest": 7500,
+              "underlying_asset": { "ticker": "NVDA" }
+            }
+          ]
+        }
+        """.utf8)
+        let stockSnapshotNVDA = Data("""
+        {
+          "status": "OK",
+          "ticker": {
+            "ticker": "NVDA",
+            "min": { "c": 142.99 },
+            "day": { "c": 0.0 },
+            "prevDay": { "c": 141.22 }
+          }
+        }
+        """.utf8)
+
+        MockMassiveURLStubStore.shared.reset(with: [
+            "/v3/snapshot/options/NVDA": (status: 200, data: optionsOffHoursNVDA),
+            "/v2/snapshot/locale/us/markets/stocks/tickers/NVDA": (status: 200, data: stockSnapshotNVDA)
+        ])
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockMassiveURLProtocol.self]
+        let mockSession = URLSession(configuration: config)
+        let service = MassiveAPIService(
+            session: mockSession,
+            keychainService: Self.makeIsolatedKeychainService()
+        )
+
+        let nvdaChain = try await service.fetchOptionChain(
+            symbol: "NVDA",
+            limit: 50,
+            mode: .massiveDirect,
+            apiKeyOverride: "TEST_LIVE_PATCH_KEY"
+        )
+        XCTAssertEqual(nvdaChain.underlyingPrice, 142.99, accuracy: 1e-4)
+        let nvdaContract = try XCTUnwrap(nvdaChain.contracts.first)
+        XCTAssertEqual(nvdaContract.underlyingPrice, 142.99, accuracy: 1e-4)
+        XCTAssertEqual(nvdaContract.last, 0.19, accuracy: 1e-6)
+        XCTAssertGreaterThan(nvdaContract.delta, 0.0)
+        XCTAssertGreaterThan(nvdaContract.gamma, 0.0)
+        XCTAssertGreaterThan(nvdaContract.vega, 0.0)
+
+        let recordedNVDA = MockMassiveURLStubStore.shared.recordedPaths()
+        XCTAssertTrue(recordedNVDA.contains("/v3/snapshot/options/NVDA"))
+        XCTAssertTrue(recordedNVDA.contains("/v2/snapshot/locale/us/markets/stocks/tickers/NVDA"))
+
+        // Subcase B: Stock snapshot returns HTTP 403 -> must NOT fail fetchOptionChain, falls back to baseline spot!
+        let optionsOffHoursTSLA = Data("""
+        {
+          "status": "OK",
+          "results": [
+            {
+              "details": {
+                "ticker": "O:TSLA261226C00390000",
+                "contract_type": "call",
+                "expiration_date": "2026-12-26",
+                "strike_price": 390.0
+              },
+              "day": { "previous_close": 4.25, "volume": 0 },
+              "greeks": {},
+              "open_interest": 3200,
+              "underlying_asset": { "ticker": "TSLA" }
+            }
+          ]
+        }
+        """.utf8)
+        MockMassiveURLStubStore.shared.reset(with: [
+            "/v3/snapshot/options/TSLA": (status: 200, data: optionsOffHoursTSLA),
+            "/v2/snapshot/locale/us/markets/stocks/tickers/TSLA": (status: 403, data: Data("{\"status\":\"NOT_AUTHORIZED\"}".utf8))
+        ])
+
+        let tslaChain = try await service.fetchOptionChain(
+            symbol: "TSLA",
+            limit: 50,
+            mode: .massiveDirect,
+            apiKeyOverride: "TEST_LIVE_PATCH_KEY"
+        )
+        let refTSLA = EmbeddedOptionBaseline.referenceSpotPrice(for: "TSLA")
+        XCTAssertEqual(tslaChain.underlyingPrice, refTSLA, accuracy: 0.01)
+        let tslaContract = try XCTUnwrap(tslaChain.contracts.first)
+        XCTAssertEqual(tslaContract.underlyingPrice, refTSLA, accuracy: 0.01)
+        XCTAssertEqual(tslaContract.last, 4.25, accuracy: 1e-6)
+        XCTAssertGreaterThan(tslaContract.delta, 0.0)
+    }
+
+    func testParseMassiveOptionChainRespectsSpotOverrideAndZeroNegativeSpotGuards() throws {
+        let anchorNow = try makeUTCDate(year: 2026, month: 12, day: 21)
+        let zeroNegSpotJSON = Data("""
+        {
+          "results": [
+            {
+              "details": {
+                "ticker": "O:NVDA261226C00143000",
+                "contract_type": "call",
+                "expiration_date": "2026-12-26",
+                "strike_price": 143.0
+              },
+              "day": { "previous_close": 2.40, "volume": 100 },
+              "underlying_asset": { "price": 0.0 }
+            },
+            {
+              "details": {
+                "ticker": "O:NVDA261226P00140000",
+                "contract_type": "put",
+                "expiration_date": "2026-12-26",
+                "strike_price": 140.0
+              },
+              "day": { "previous_close": 1.85, "volume": 80 },
+              "underlying_asset": { "price": -12.5 }
+            }
+          ]
+        }
+        """.utf8)
+
+        let withLiveOverride = try MassiveAPIService.parseMassiveOptionChainResponse(
+            symbol: "NVDA",
+            data: zeroNegSpotJSON,
+            spotOverride: 142.99,
+            now: anchorNow
+        )
+        XCTAssertEqual(withLiveOverride.underlyingPrice, 142.99, accuracy: 1e-4)
+        XCTAssertTrue(withLiveOverride.contracts.allSatisfy { abs($0.underlyingPrice - 142.99) < 1e-4 })
+
+        let withZeroOverride = try MassiveAPIService.parseMassiveOptionChainResponse(
+            symbol: "NVDA",
+            data: zeroNegSpotJSON,
+            spotOverride: 0.0,
+            now: anchorNow
+        )
+        let refNVDA = EmbeddedOptionBaseline.referenceSpotPrice(for: "NVDA")
+        XCTAssertEqual(withZeroOverride.underlyingPrice, refNVDA, accuracy: 0.01)
+        XCTAssertTrue(withZeroOverride.contracts.allSatisfy { abs($0.underlyingPrice - refNVDA) < 0.01 })
+    }
+
+    func testParseProxyOptionChainPreservesLiveSpotAndSelectiveBlackScholesFallback() throws {
+        let anchorNow = try makeUTCDate(year: 2026, month: 12, day: 21)
+        let mixedProxyJSON = Data("""
+        {
+          "status": "OK",
+          "symbol": "NVDA",
+          "underlying_price": 142.99,
+          "upstream": "api.massive.com",
+          "contracts": [
+            {
+              "contract_ticker": "O:NVDA261221C00150000",
+              "expiration_date": "2026-12-21",
+              "contract_type": "call",
+              "strike_price": 150.0,
+              "bid": 0.0,
+              "ask": 0.0,
+              "last": 0.19,
+              "midpoint": 0.19,
+              "volume": 0,
+              "open_interest": 13326,
+              "implied_volatility": 0.772255,
+              "break_even_price": 150.19,
+              "underlying_price": 142.99,
+              "greeks": {
+                "delta": 0.083746,
+                "gamma": 0.030492,
+                "theta": -0.508935,
+                "vega": 0.011931
+              }
+            },
+            {
+              "contract_ticker": "O:NVDA261226C00143000",
+              "expiration_date": "2026-12-26",
+              "contract_type": "call",
+              "strike_price": 143.0,
+              "bid": 0.0,
+              "ask": 0.0,
+              "last": 2.95,
+              "midpoint": 2.95,
+              "volume": 0,
+              "open_interest": 6400,
+              "implied_volatility": 0.0,
+              "break_even_price": 145.95,
+              "underlying_price": 142.99,
+              "greeks": {
+                "delta": 0.0,
+                "gamma": 0.0,
+                "theta": 0.0,
+                "vega": 0.0
+              }
+            }
+          ]
+        }
+        """.utf8)
+
+        let res = try MassiveAPIService.parseProxyOptionChainResponse(
+            symbol: "NVDA",
+            data: mixedProxyJSON,
+            now: anchorNow
+        )
+
+        XCTAssertEqual(res.underlyingPrice, 142.99, accuracy: 1e-4)
+        let liveContract = try XCTUnwrap(res.contracts.first(where: { $0.contractTicker == "O:NVDA261221C00150000" }))
+        XCTAssertEqual(liveContract.delta, 0.083746, accuracy: 1e-6)
+        XCTAssertEqual(liveContract.gamma, 0.030492, accuracy: 1e-6)
+        XCTAssertEqual(liveContract.theta, -0.508935, accuracy: 1e-6)
+        XCTAssertEqual(liveContract.vega, 0.011931, accuracy: 1e-6)
+        XCTAssertEqual(liveContract.last, 0.19, accuracy: 1e-6)
+        XCTAssertEqual(liveContract.breakEven, 150.19, accuracy: 1e-4)
+
+        let synthesizedContract = try XCTUnwrap(res.contracts.first(where: { $0.contractTicker == "O:NVDA261226C00143000" }))
+        XCTAssertEqual(synthesizedContract.underlyingPrice, 142.99, accuracy: 1e-4)
+        XCTAssertEqual(synthesizedContract.last, 2.95, accuracy: 1e-6)
+        XCTAssertEqual(synthesizedContract.breakEven, 145.95, accuracy: 1e-4)
+        XCTAssertGreaterThan(synthesizedContract.delta, 0.40)
+        XCTAssertLessThan(synthesizedContract.delta, 0.65)
+        XCTAssertGreaterThan(synthesizedContract.gamma, 0.0)
+        XCTAssertGreaterThan(synthesizedContract.vega, 0.0)
+        XCTAssertGreaterThan(synthesizedContract.impliedVol, 0.10)
+    }
+}
+
+// MARK: - Thread-Safe Ephemeral URLProtocol Stub (Swift 5.10 Strict Concurrency Clean)
+
+private final class MockMassiveURLStubStore: @unchecked Sendable {
+    static let shared = MockMassiveURLStubStore()
+    private let lock = NSLock()
+    private var responses: [String: (status: Int, data: Data)] = [:]
+    private var requestedPaths: [String] = []
+
+    func reset(with map: [String: (status: Int, data: Data)]) {
+        lock.lock()
+        responses = map
+        requestedPaths = []
+        lock.unlock()
+    }
+
+    func clear() {
+        lock.lock()
+        responses.removeAll()
+        requestedPaths.removeAll()
+        lock.unlock()
+    }
+
+    func lookup(path: String) -> (status: Int, data: Data)? {
+        lock.lock()
+        requestedPaths.append(path)
+        let entry = responses[path]
+        lock.unlock()
+        return entry
+    }
+
+    func recordedPaths() -> [String] {
+        lock.lock()
+        let snapshot = requestedPaths
+        lock.unlock()
+        return snapshot
+    }
+}
+
+private final class MockMassiveURLProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool {
+        true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {
+        guard let url = request.url else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        let stub = MockMassiveURLStubStore.shared.lookup(path: url.path)
+            ?? (status: 404, data: Data("{\"error\":\"not_found\"}".utf8))
+        if let http = HTTPURLResponse(
+            url: url,
+            statusCode: stub.status,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"]
+        ) {
+            client?.urlProtocol(self, didReceive: http, cacheStoragePolicy: .notAllowed)
+        }
+        client?.urlProtocol(self, didLoad: stub.data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

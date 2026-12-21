@@ -237,6 +237,7 @@ public actor MassiveAPIService {
     private let keychainService: String
     private var inflightRefreshTask: Task<LiveSnapshotRefreshResult, Error>?
     private var inflightChainTasks: [String: Task<MassiveChainFetchResult, Error>] = [:]
+    private var stockSpotCache: [String: (price: Double, expiresAt: Date)] = [:]
 
     public init(
         session: URLSession? = nil,
@@ -616,14 +617,47 @@ public actor MassiveAPIService {
                 queryItems: [URLQueryItem(name: "limit", value: "\(limit)")],
                 apiKey: apiKey
             )
-            return try Self.parseMassiveOptionChainResponse(
+            let envelope = try Self.decodeMassiveChainEnvelope(data: data)
+            let spotOverride: Double?
+            if Self.massiveEnvelopeHasPositiveSpot(envelope) {
+                spotOverride = nil
+            } else {
+                spotOverride = await fetchDirectStockSnapshotSpot(symbol: symbol, apiKey: apiKey)
+            }
+            return Self.buildMassiveOptionChainResult(
                 symbol: symbol,
-                data: data,
+                envelope: envelope,
                 sourceMode: .massiveDirect,
                 upstreamHost: host,
+                spotOverride: spotOverride,
                 now: Date()
             )
         }
+    }
+
+    private func fetchDirectStockSnapshotSpot(symbol: String, apiKey: String) async -> Double? {
+        guard Task.isCancelled == false else { return nil }
+        let now = Date()
+        if let cached = stockSpotCache[symbol],
+           cached.expiresAt > now,
+           cached.price.isFinite,
+           cached.price > 0.0 {
+            return cached.price
+        }
+        guard let (data, _) = try? await performDirectGETWithFallback(
+            path: "/v2/snapshot/locale/us/markets/stocks/tickers/\(symbol)",
+            queryItems: [],
+            apiKey: apiKey
+        ) else {
+            return nil
+        }
+        guard let spot = Self.parseStockSnapshotSpotResponse(data: data),
+              spot.isFinite,
+              spot > 0.0 else {
+            return nil
+        }
+        stockSpotCache[symbol] = (price: spot, expiresAt: Date().addingTimeInterval(30.0))
+        return spot
     }
 
     private func executeRefreshLiveSnapshot(
@@ -686,7 +720,7 @@ public actor MassiveAPIService {
                     proxyURLOverride: proxyBase
                 ) {
                     chainsMap[sym] = chainResult.contracts
-                    if chainResult.underlyingPrice > 0 {
+                    if chainResult.underlyingPrice.isFinite, chainResult.underlyingPrice > 0.0 {
                         spotsMap[sym] = chainResult.underlyingPrice
                     }
                     chainResultsBySymbol[sym] = chainResult
@@ -697,9 +731,8 @@ public actor MassiveAPIService {
             for item in summaryResponse.symbols ?? [] {
                 guard let rawSym = item.symbol,
                       let cleanSym = Self.sanitizedSymbol(rawSym) else { continue }
-                let uPrice = OptionAnalyticsEngine.finite(item.underlyingPrice ?? 0.0)
-                if uPrice > 0 {
-                    spotsMap[cleanSym] = uPrice
+                if let p = item.underlyingPrice, p.isFinite, p > 0.0 {
+                    spotsMap[cleanSym] = p
                 }
                 let sideRaw = (item.topContractSide ?? "call").lowercased()
                 let side: OptionContractSide = (sideRaw == "put" || sideRaw == "p") ? .put : .call
@@ -793,7 +826,7 @@ public actor MassiveAPIService {
                     case .success(let chain):
                         observedHost = chain.upstreamHost
                         chainsMap[sym] = chain.contracts
-                        if chain.underlyingPrice > 0 {
+                        if chain.underlyingPrice.isFinite, chain.underlyingPrice > 0.0 {
                             spotsMap[sym] = chain.underlyingPrice
                         }
                         metricsBySymbol[sym] = LiveSymbolOverlayMetric(from: chain)
@@ -930,7 +963,7 @@ public actor MassiveAPIService {
         request.httpMethod = "GET"
         request.timeoutInterval = 15.0
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("OptionBrief-iOS/1.00", forHTTPHeaderField: "User-Agent")
+        request.setValue("OptionBrief-iOS/1.10", forHTTPHeaderField: "User-Agent")
         if let token = bearerToken, token.isEmpty == false {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -989,14 +1022,41 @@ public actor MassiveAPIService {
         } catch {
             throw MassiveAPIError.decodingFailed("Market status payload decode error.")
         }
-        let market = (dto.market ?? "unknown").trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawMarket = (dto.market ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let isOvernight = dto.overnight ?? false
+        let resolvedMarket: String
+        if isOvernight {
+            let lowered = rawMarket.lowercased()
+            if rawMarket.isEmpty || lowered == "unknown" || lowered == "closed" {
+                resolvedMarket = "overnight"
+            } else if lowered == "extended-hours" {
+                resolvedMarket = "extended-hours (overnight)"
+            } else {
+                resolvedMarket = rawMarket
+            }
+        } else {
+            resolvedMarket = rawMarket.isEmpty ? "unknown" : rawMarket
+        }
         let serverTime = (dto.serverTime ?? formatISOTimestamp(Date())).trimmingCharacters(in: .whitespacesAndNewlines)
         return MarketClockStatus(
-            market: market.isEmpty ? "unknown" : market,
+            market: resolvedMarket,
             serverTimeISO: serverTime,
-            afterHours: dto.afterHours ?? false,
+            afterHours: (dto.afterHours ?? false) || isOvernight,
             earlyHours: dto.earlyHours ?? false,
             isLiveConnected: true
+        )
+    }
+
+    public static func parseStockSnapshotSpotResponse(data: Data) -> Double? {
+        guard let dto = try? JSONDecoder().decode(MassiveStockSnapshotEnvelopeDTO.self, from: data),
+              let ticker = dto.ticker else {
+            return nil
+        }
+        return firstPositiveFinite(
+            ticker.lastTrade?.p,
+            ticker.min?.c,
+            ticker.day?.c,
+            ticker.prevDay?.c
         )
     }
 
@@ -1005,20 +1065,118 @@ public actor MassiveAPIService {
         data: Data,
         sourceMode: DataSourceMode = .massiveDirect,
         upstreamHost: String = "api.massive.com",
+        spotOverride: Double? = nil,
         now: Date = Date()
     ) throws -> MassiveChainFetchResult {
-        let dto: MassiveChainEnvelopeDTO
+        let dto = try decodeMassiveChainEnvelope(data: data)
+        return buildMassiveOptionChainResult(
+            symbol: symbol,
+            envelope: dto,
+            sourceMode: sourceMode,
+            upstreamHost: upstreamHost,
+            spotOverride: spotOverride,
+            now: now
+        )
+    }
+
+    private static func decodeMassiveChainEnvelope(data: Data) throws -> MassiveChainEnvelopeDTO {
         do {
-            dto = try JSONDecoder().decode(MassiveChainEnvelopeDTO.self, from: data)
+            return try JSONDecoder().decode(MassiveChainEnvelopeDTO.self, from: data)
         } catch {
             throw MassiveAPIError.decodingFailed("Massive v3 option chain decode error.")
         }
+    }
 
+    private static func massiveEnvelopeHasPositiveSpot(_ envelope: MassiveChainEnvelopeDTO) -> Bool {
+        for item in envelope.results ?? [] {
+            if let p = item.underlyingAsset?.price, p.isFinite, p > 0.0 {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func firstPositiveFinite(_ candidates: Double?...) -> Double? {
+        for raw in candidates {
+            if let value = raw, value.isFinite, value > 0.0 {
+                return value
+            }
+        }
+        return nil
+    }
+
+    private static func resolveGreeksWithBlackScholesFallback(
+        rawDelta: Double?,
+        rawGamma: Double?,
+        rawTheta: Double?,
+        rawVega: Double?,
+        fallbackBS: BlackScholesResult
+    ) -> (delta: Double, gamma: Double, theta: Double, vega: Double) {
+        let candidates = [rawDelta, rawGamma, rawTheta, rawVega]
+        let hasLiveGreeks = candidates.contains { value in
+            guard let v = value, v.isFinite else { return false }
+            return abs(v) > 1e-9
+        }
+        guard hasLiveGreeks else {
+            return (
+                delta: OptionAnalyticsEngine.clamped(fallbackBS.delta, min: -1.0, max: 1.0, fallback: 0.0),
+                gamma: max(0.0, OptionAnalyticsEngine.finite(fallbackBS.gamma)),
+                theta: OptionAnalyticsEngine.finite(fallbackBS.thetaDaily),
+                vega: max(0.0, OptionAnalyticsEngine.finite(fallbackBS.vegaPer1PctIV))
+            )
+        }
+        let delta: Double
+        if let d = rawDelta, d.isFinite {
+            delta = OptionAnalyticsEngine.clamped(d, min: -1.0, max: 1.0, fallback: fallbackBS.delta)
+        } else {
+            delta = OptionAnalyticsEngine.clamped(fallbackBS.delta, min: -1.0, max: 1.0, fallback: 0.0)
+        }
+        let gamma: Double
+        if let g = rawGamma, g.isFinite {
+            gamma = max(0.0, g)
+        } else {
+            gamma = max(0.0, OptionAnalyticsEngine.finite(fallbackBS.gamma))
+        }
+        let theta: Double
+        if let t = rawTheta, t.isFinite {
+            theta = t
+        } else {
+            theta = OptionAnalyticsEngine.finite(fallbackBS.thetaDaily)
+        }
+        let vega: Double
+        if let v = rawVega, v.isFinite {
+            vega = max(0.0, v)
+        } else {
+            vega = max(0.0, OptionAnalyticsEngine.finite(fallbackBS.vegaPer1PctIV))
+        }
+        return (delta: delta, gamma: gamma, theta: theta, vega: vega)
+    }
+
+    private static func buildMassiveOptionChainResult(
+        symbol: String,
+        envelope dto: MassiveChainEnvelopeDTO,
+        sourceMode: DataSourceMode,
+        upstreamHost: String,
+        spotOverride: Double?,
+        now: Date
+    ) -> MassiveChainFetchResult {
         let cleanSym = sanitizedSymbol(symbol) ?? symbol.uppercased()
         let rawResults = dto.results ?? []
         var contracts: [OptionContractChainItem] = []
         contracts.reserveCapacity(rawResults.count)
-        var detectedSpot: Double = 0.0
+
+        var detectedSpot: Double? = nil
+        for item in rawResults {
+            if let p = item.underlyingAsset?.price, p.isFinite, p > 0.0 {
+                detectedSpot = p
+                break
+            }
+        }
+        let referenceSpot = firstPositiveFinite(
+            EmbeddedOptionBaseline.referenceSpotPrice(for: cleanSym),
+            100.0
+        ) ?? 100.0
+        let chainSpot = firstPositiveFinite(detectedSpot, spotOverride, referenceSpot) ?? 100.0
 
         for item in rawResults {
             let ticker = (item.details?.ticker ?? item.ticker ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1036,39 +1194,53 @@ public actor MassiveAPIService {
                 isCall = ticker.contains("P0") == false
             }
 
+            let contractSpot: Double
+            if let p = item.underlyingAsset?.price, p.isFinite, p > 0.0 {
+                contractSpot = p
+            } else {
+                contractSpot = chainSpot
+            }
+
             let bid = max(0.0, OptionAnalyticsEngine.finite(item.lastQuote?.bid ?? 0.0))
             let ask = max(0.0, OptionAnalyticsEngine.finite(item.lastQuote?.ask ?? 0.0))
-            let mid = OptionAnalyticsEngine.finite(
-                item.lastQuote?.midpoint ?? ((bid > 0 && ask > 0) ? (bid + ask) * 0.5 : 0.0)
+            let quoteMid = firstPositiveFinite(
+                item.lastQuote?.midpoint,
+                (bid > 0.0 && ask > 0.0) ? (bid + ask) * 0.5 : nil
             )
-            let last = max(0.0, OptionAnalyticsEngine.finite(item.lastTrade?.price ?? item.day?.close ?? mid))
+            let prevClose = firstPositiveFinite(item.day?.previousClose)
+            let mid = firstPositiveFinite(quoteMid, prevClose) ?? 0.0
+            let marketLast = firstPositiveFinite(
+                item.lastTrade?.price,
+                item.day?.close,
+                prevClose,
+                quoteMid
+            )
             let volume = max(0, item.day?.volume ?? 0)
             let oi = max(0, item.openInterest ?? 0)
-            let rawSpot = OptionAnalyticsEngine.finite(item.underlyingAsset?.price ?? 0.0)
-            if rawSpot > 0.0 {
-                detectedSpot = rawSpot
-            }
-            let effectiveSpot = rawSpot > 0.0 ? rawSpot : EmbeddedOptionBaseline.referenceSpotPrice(for: cleanSym)
             let rawIV = OptionAnalyticsEngine.finite(item.impliedVolatility ?? 0.0)
             let effectiveIV = rawIV > 0.005 ? rawIV : EmbeddedOptionBaseline.referenceImpliedVol(for: cleanSym)
 
-            let dteDays = Double(max(0, daysToExpiry(expirationISO: expISO, now: now)))
+            let bsTimeDays = max(0.5, Double(max(0, daysToExpiry(expirationISO: expISO, now: now))))
             let fallbackBS = OptionAnalyticsEngine.blackScholesPriceAndGreeks(
-                spot: effectiveSpot,
+                spot: contractSpot,
                 strike: strike,
-                timeYears: dteDays / 365.0,
+                timeYears: bsTimeDays / 365.0,
                 iv: effectiveIV,
                 isCall: isCall
             )
 
-            let delta = OptionAnalyticsEngine.clamped(item.greeks?.delta ?? fallbackBS.delta, min: -1.0, max: 1.0, fallback: fallbackBS.delta)
-            let gamma = max(0.0, OptionAnalyticsEngine.finite(item.greeks?.gamma ?? fallbackBS.gamma, fallback: fallbackBS.gamma))
-            let theta = OptionAnalyticsEngine.finite(item.greeks?.theta ?? fallbackBS.thetaDaily, fallback: fallbackBS.thetaDaily)
-            let vega = max(0.0, OptionAnalyticsEngine.finite(item.greeks?.vega ?? fallbackBS.vegaPer1PctIV, fallback: fallbackBS.vegaPer1PctIV))
+            let resolvedLast = marketLast ?? max(0.0, OptionAnalyticsEngine.finite(fallbackBS.price))
+            let greeks = resolveGreeksWithBlackScholesFallback(
+                rawDelta: item.greeks?.delta,
+                rawGamma: item.greeks?.gamma,
+                rawTheta: item.greeks?.theta,
+                rawVega: item.greeks?.vega,
+                fallbackBS: fallbackBS
+            )
 
-            let refPx = last > 0 ? last : (mid > 0 ? mid : fallbackBS.price)
+            let refPx = firstPositiveFinite(resolvedLast, mid, fallbackBS.price) ?? 0.0
             let computedBE = isCall ? (strike + refPx) : max(0.0, strike - refPx)
-            let breakEven = OptionAnalyticsEngine.finite(item.breakEvenPrice ?? computedBE, fallback: computedBE)
+            let breakEven = firstPositiveFinite(item.breakEvenPrice) ?? computedBE
 
             contracts.append(
                 OptionContractChainItem(
@@ -1079,25 +1251,24 @@ public actor MassiveAPIService {
                     isCall: isCall,
                     bid: bid,
                     ask: ask,
-                    last: last,
+                    last: resolvedLast,
                     volume: volume,
                     openInterest: oi,
-                    impliedVol: rawIV > 0 ? rawIV : effectiveIV,
-                    delta: delta,
-                    gamma: gamma,
-                    theta: theta,
-                    vega: vega,
+                    impliedVol: effectiveIV,
+                    delta: greeks.delta,
+                    gamma: greeks.gamma,
+                    theta: greeks.theta,
+                    vega: greeks.vega,
                     breakEven: breakEven,
-                    underlyingPrice: effectiveSpot
+                    underlyingPrice: contractSpot
                 )
             )
         }
 
-        let finalSpot = detectedSpot > 0.0 ? detectedSpot : EmbeddedOptionBaseline.referenceSpotPrice(for: cleanSym)
         return buildChainResult(
             symbol: cleanSym,
             contracts: contracts,
-            underlyingPriceOverride: finalSpot,
+            underlyingPriceOverride: chainSpot,
             sourceMode: sourceMode,
             upstreamHost: upstreamHost,
             now: now
@@ -1118,12 +1289,28 @@ public actor MassiveAPIService {
         }
 
         let cleanSym = sanitizedSymbol(dto.symbol ?? symbol) ?? symbol.uppercased()
-        let fallbackSpot = OptionAnalyticsEngine.finite(
-            dto.underlyingPrice ?? EmbeddedOptionBaseline.referenceSpotPrice(for: cleanSym),
-            fallback: EmbeddedOptionBaseline.referenceSpotPrice(for: cleanSym)
-        )
-
         let rawContracts = dto.contracts ?? []
+        let referenceSpot = firstPositiveFinite(
+            EmbeddedOptionBaseline.referenceSpotPrice(for: cleanSym),
+            100.0
+        ) ?? 100.0
+
+        var detectedContractSpot: Double? = nil
+        for item in rawContracts {
+            if let p = item.underlyingPrice, p.isFinite, p > 0.0 {
+                detectedContractSpot = p
+                break
+            }
+        }
+        let fallbackSpot: Double
+        if let p = dto.underlyingPrice, p.isFinite, p > 0.0 {
+            fallbackSpot = p
+        } else if let p = detectedContractSpot, p.isFinite, p > 0.0 {
+            fallbackSpot = p
+        } else {
+            fallbackSpot = referenceSpot
+        }
+
         var contracts: [OptionContractChainItem] = []
         contracts.reserveCapacity(rawContracts.count)
         for item in rawContracts {
@@ -1133,13 +1320,52 @@ public actor MassiveAPIService {
 
             let typeRaw = (item.contractType ?? "call").lowercased()
             let isCall = (typeRaw != "put" && typeRaw != "p")
-            let rawUnderlying = OptionAnalyticsEngine.finite(item.underlyingPrice ?? 0.0)
-            let uPrice = rawUnderlying > 0.0 ? rawUnderlying : fallbackSpot
+            let uPrice: Double
+            if let p = item.underlyingPrice, p.isFinite, p > 0.0 {
+                uPrice = p
+            } else {
+                uPrice = fallbackSpot
+            }
             let expISO = (item.expirationDate ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let bid = max(0.0, OptionAnalyticsEngine.finite(item.bid ?? 0.0))
             let ask = max(0.0, OptionAnalyticsEngine.finite(item.ask ?? 0.0))
-            let last = max(0.0, OptionAnalyticsEngine.finite(item.last ?? 0.0))
-            let fallbackBE = isCall ? (strike + last) : max(0.0, strike - last)
+            let quoteMid = firstPositiveFinite(
+                item.midpoint,
+                (bid > 0.0 && ask > 0.0) ? (bid + ask) * 0.5 : nil
+            )
+            let marketLast = firstPositiveFinite(item.last, quoteMid)
+            let rawIV = OptionAnalyticsEngine.finite(item.impliedVolatility ?? 0.0)
+            let effectiveIV = rawIV > 0.005 ? rawIV : EmbeddedOptionBaseline.referenceImpliedVol(for: cleanSym)
+
+            let bsTimeDays = max(0.5, Double(max(0, daysToExpiry(expirationISO: expISO, now: now))))
+            let fallbackBS = OptionAnalyticsEngine.blackScholesPriceAndGreeks(
+                spot: uPrice,
+                strike: strike,
+                timeYears: bsTimeDays / 365.0,
+                iv: effectiveIV,
+                isCall: isCall
+            )
+
+            let resolvedLast = marketLast ?? max(0.0, OptionAnalyticsEngine.finite(fallbackBS.price))
+            let greeks = resolveGreeksWithBlackScholesFallback(
+                rawDelta: item.greeks?.delta,
+                rawGamma: item.greeks?.gamma,
+                rawTheta: item.greeks?.theta,
+                rawVega: item.greeks?.vega,
+                fallbackBS: fallbackBS
+            )
+
+            let refPx = firstPositiveFinite(resolvedLast, quoteMid, fallbackBS.price) ?? 0.0
+            let computedBE = isCall ? (strike + refPx) : max(0.0, strike - refPx)
+            let breakEven: Double
+            if let rawBE = item.breakEvenPrice,
+               rawBE.isFinite,
+               rawBE > 0.0,
+               (marketLast != nil || abs(rawBE - strike) > 1e-6) {
+                breakEven = rawBE
+            } else {
+                breakEven = computedBE
+            }
 
             contracts.append(
                 OptionContractChainItem(
@@ -1150,15 +1376,15 @@ public actor MassiveAPIService {
                     isCall: isCall,
                     bid: bid,
                     ask: ask,
-                    last: last,
+                    last: resolvedLast,
                     volume: max(0, item.volume ?? 0),
                     openInterest: max(0, item.openInterest ?? 0),
-                    impliedVol: max(0.0, OptionAnalyticsEngine.finite(item.impliedVolatility ?? 0.0)),
-                    delta: OptionAnalyticsEngine.clamped(item.greeks?.delta ?? 0.0, min: -1.0, max: 1.0),
-                    gamma: max(0.0, OptionAnalyticsEngine.finite(item.greeks?.gamma ?? 0.0)),
-                    theta: OptionAnalyticsEngine.finite(item.greeks?.theta ?? 0.0),
-                    vega: max(0.0, OptionAnalyticsEngine.finite(item.greeks?.vega ?? 0.0)),
-                    breakEven: max(0.0, OptionAnalyticsEngine.finite(item.breakEvenPrice ?? fallbackBE, fallback: fallbackBE)),
+                    impliedVol: effectiveIV,
+                    delta: greeks.delta,
+                    gamma: greeks.gamma,
+                    theta: greeks.theta,
+                    vega: greeks.vega,
+                    breakEven: max(0.0, OptionAnalyticsEngine.finite(breakEven, fallback: computedBE)),
                     underlyingPrice: uPrice
                 )
             )
@@ -1496,14 +1722,20 @@ public actor MassiveAPIService {
             topStrike = leader.strike
         }
 
-        let spot = underlyingPriceOverride > 0
-            ? underlyingPriceOverride
-            : (sorted.first?.underlyingPrice ?? EmbeddedOptionBaseline.referenceSpotPrice(for: symbol))
+        let firstContractSpot = sorted.first(where: {
+            $0.underlyingPrice.isFinite && $0.underlyingPrice > 0.0
+        })?.underlyingPrice
+        let spot = firstPositiveFinite(
+            underlyingPriceOverride,
+            firstContractSpot,
+            EmbeddedOptionBaseline.referenceSpotPrice(for: symbol),
+            100.0
+        ) ?? 100.0
 
         return MassiveChainFetchResult(
             symbol: symbol,
             contracts: sorted,
-            underlyingPrice: OptionAnalyticsEngine.finite(spot, fallback: 100.0),
+            underlyingPrice: spot,
             totalVolume: totalVol,
             callVolume: callVol,
             putVolume: putVol,
@@ -1697,6 +1929,7 @@ private struct MarketStatusDTO: Decodable, Sendable {
     let serverTime: String?
     let afterHours: Bool?
     let earlyHours: Bool?
+    let overnight: Bool?
 }
 
 private struct ProxyHealthDTO: Decodable, Sendable {
@@ -1754,8 +1987,16 @@ private struct MassiveOptionContractDTO: Decodable, Sendable {
 
     struct DayDTO: Decodable, Sendable {
         let close: Double?
+        let previousClose: Double?
         let volume: Int?
         let vwap: Double?
+
+        enum CodingKeys: String, CodingKey {
+            case close
+            case previousClose = "previous_close"
+            case volume
+            case vwap
+        }
     }
 
     struct LastQuoteDTO: Decodable, Sendable {
@@ -1801,6 +2042,7 @@ private struct ProxyChainEnvelopeDTO: Decodable, Sendable {
         let bid: Double?
         let ask: Double?
         let last: Double?
+        let midpoint: Double?
         let volume: Int?
         let openInterest: Int?
         let impliedVolatility: Double?
@@ -1816,6 +2058,7 @@ private struct ProxyChainEnvelopeDTO: Decodable, Sendable {
             case bid
             case ask
             case last
+            case midpoint
             case volume
             case openInterest = "open_interest"
             case impliedVolatility = "implied_volatility"
@@ -1862,6 +2105,25 @@ private struct ProxySessionSummaryDTO: Decodable, Sendable {
             case topContractSide = "top_contract_side"
             case topContractStrike = "top_contract_strike"
         }
+    }
+}
+
+private struct MassiveStockSnapshotEnvelopeDTO: Decodable, Sendable {
+    let ticker: StockTickerSnapshotDTO?
+
+    struct StockTickerSnapshotDTO: Decodable, Sendable {
+        let lastTrade: LastTradePriceDTO?
+        let min: BarCloseDTO?
+        let day: BarCloseDTO?
+        let prevDay: BarCloseDTO?
+    }
+
+    struct LastTradePriceDTO: Decodable, Sendable {
+        let p: Double?
+    }
+
+    struct BarCloseDTO: Decodable, Sendable {
+        let c: Double?
     }
 }
 

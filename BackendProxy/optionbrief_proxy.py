@@ -36,10 +36,10 @@ from typing import Any, Callable
 
 
 SERVICE_NAME = "optionbrief-proxy"
-SERVICE_VERSION = "1.0.0"
+SERVICE_VERSION = "1.1.0"
 
 DEFAULT_HOST = "127.0.0.1"
-DEFAULT_PORT = 8787
+DEFAULT_PORT = 18420
 DEFAULT_PRIMARY_UPSTREAM = "https://api.massive.com"
 DEFAULT_FALLBACK_UPSTREAM = "https://api.polygon.io"
 DEFAULT_UPSTREAM_TIMEOUT = 15.0
@@ -50,6 +50,7 @@ MAX_SESSION_SUMMARY_SYMBOLS = 30
 SESSION_SUMMARY_WORKERS = 6
 
 TTL_MARKET_STATUS = 30.0
+TTL_STOCK_SPOT = 30.0
 TTL_OPTIONS_CHAIN = 60.0
 TTL_SESSION_SUMMARY = 120.0
 TTL_STOCK_AGGS = 300.0
@@ -102,6 +103,14 @@ def _safe_optional_float(value: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return parsed if math.isfinite(parsed) else None
+
+
+def _first_positive_float(*values: Any) -> float:
+    for value in values:
+        parsed = _safe_optional_float(value)
+        if parsed is not None and parsed > 0.0:
+            return parsed
+    return 0.0
 
 
 def _safe_int(value: Any, default: int = 0) -> int:
@@ -436,10 +445,47 @@ def _format_dte_badge(dte: int) -> str:
     return f"{dte}D out"
 
 
+def extract_stock_snapshot_price(raw_payload: dict[str, Any]) -> float | None:
+    """Extract live underlying spot from Massive /v2/snapshot/locale/us/markets/stocks/tickers/{sym}.
+
+    Priority: ticker.lastTrade.p -> ticker.min.c -> ticker.day.c -> ticker.prevDay.c.
+    """
+    ticker = raw_payload.get("ticker")
+    if not isinstance(ticker, dict):
+        return None
+    last_trade = ticker.get("lastTrade") if isinstance(ticker.get("lastTrade"), dict) else {}
+    minute_bar = ticker.get("min") if isinstance(ticker.get("min"), dict) else {}
+    day_bar = ticker.get("day") if isinstance(ticker.get("day"), dict) else {}
+    prev_day = ticker.get("prevDay") if isinstance(ticker.get("prevDay"), dict) else {}
+    price = _first_positive_float(
+        last_trade.get("p"),
+        minute_bar.get("c"),
+        day_bar.get("c"),
+        prev_day.get("c"),
+    )
+    return price if price > 0.0 else None
+
+
+def _payload_has_positive_underlying_price(raw_payload: dict[str, Any]) -> bool:
+    results = raw_payload.get("results")
+    if not isinstance(results, list):
+        return False
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        underlying_asset = item.get("underlying_asset")
+        if isinstance(underlying_asset, dict):
+            price = _safe_optional_float(underlying_asset.get("price"))
+            if price is not None and price > 0.0:
+                return True
+    return False
+
+
 def clean_options_chain_payload(
     symbol: str,
     raw_payload: dict[str, Any],
     upstream_host: str,
+    fallback_underlying_price: float | None = None,
 ) -> dict[str, Any]:
     """Normalize Massive /v3/snapshot/options/{symbol} response into clean OptionBrief JSON."""
     results = raw_payload.get("results")
@@ -482,23 +528,36 @@ def clean_options_chain_payload(
         if not contract_ticker or strike_price <= 0.0:
             continue
 
-        bid = _safe_float(last_quote.get("bid"), 0.0)
-        ask = _safe_float(last_quote.get("ask"), 0.0)
-        midpoint = _safe_float(last_quote.get("midpoint"), (bid + ask) * 0.5 if (bid > 0 and ask > 0) else 0.0)
-        last_price = _safe_float(
-            last_trade.get("price"),
-            _safe_float(day.get("close"), midpoint),
+        bid = max(0.0, _safe_float(last_quote.get("bid"), 0.0))
+        ask = max(0.0, _safe_float(last_quote.get("ask"), 0.0))
+        quote_mid = _first_positive_float(
+            last_quote.get("midpoint"),
+            (bid + ask) * 0.5 if (bid > 0 and ask > 0) else None,
         )
-        vwap = _safe_float(day.get("vwap"), last_price if last_price > 0 else midpoint)
+        prev_close = _first_positive_float(day.get("previous_close"))
+        last_price = _first_positive_float(
+            last_trade.get("price"),
+            day.get("close"),
+            prev_close,
+            quote_mid,
+        )
+        midpoint = _first_positive_float(quote_mid, last_price, prev_close)
+        vwap = _first_positive_float(day.get("vwap"), last_price, midpoint)
         volume = max(0, _safe_int(day.get("volume"), 0))
         open_interest = max(0, _safe_int(item.get("open_interest"), 0))
-        implied_vol = _safe_float(item.get("implied_volatility"), 0.0)
-        break_even = _safe_float(
-            item.get("break_even_price"),
-            (strike_price + last_price) if contract_type == "call" else max(0.0, strike_price - last_price),
-        )
-        u_price = _safe_optional_float(underlying_asset.get("price"))
-        if u_price is not None and u_price > 0:
+        implied_vol = max(0.0, _safe_float(item.get("implied_volatility"), 0.0))
+        raw_break_even = _safe_optional_float(item.get("break_even_price"))
+        if raw_break_even is not None and raw_break_even > 0.0:
+            break_even = raw_break_even
+        else:
+            break_even = (
+                (strike_price + last_price)
+                if contract_type == "call"
+                else max(0.0, strike_price - last_price)
+            )
+        raw_u_price = _safe_optional_float(underlying_asset.get("price"))
+        u_price = raw_u_price if (raw_u_price is not None and raw_u_price > 0.0) else None
+        if u_price is not None:
             underlying_price = u_price
 
         delta = _safe_float(greeks.get("delta"), 0.0)
@@ -559,6 +618,17 @@ def clean_options_chain_payload(
             top_contract_vol = volume
             top_contract_row = cleaned_contract
 
+    if underlying_price is None or underlying_price <= 0.0:
+        fb_spot = _first_positive_float(fallback_underlying_price)
+        if fb_spot > 0.0:
+            underlying_price = fb_spot
+
+    if underlying_price is not None and underlying_price > 0.0:
+        rounded_spot = round(underlying_price, 4)
+        for contract in contracts:
+            if _safe_float(contract.get("underlying_price"), 0.0) <= 0.0:
+                contract["underlying_price"] = rounded_spot
+
     # Sort descending by volume then open interest so top contracts lead.
     contracts.sort(key=lambda c: (c["volume"], c["open_interest"]), reverse=True)
 
@@ -615,6 +685,7 @@ def clean_market_status_payload(raw_payload: dict[str, Any], upstream_host: str)
         "serverTime": str(raw_payload.get("serverTime") or _utc_now_iso()),
         "afterHours": bool(raw_payload.get("afterHours", False)),
         "earlyHours": bool(raw_payload.get("earlyHours", False)),
+        "overnight": bool(raw_payload.get("overnight", False)),
         "exchanges": raw_payload.get("exchanges") if isinstance(raw_payload.get("exchanges"), dict) else {},
         "indicesGroups": raw_payload.get("indicesGroups") if isinstance(raw_payload.get("indicesGroups"), dict) else {},
         "upstream": upstream_host,
@@ -695,6 +766,29 @@ class ProxyAppState:
 
         return self.cache.get_or_compute("market-status", TTL_MARKET_STATUS, _fetch)
 
+    def get_stock_spot(self, symbol: str) -> float | None:
+        """Best-effort 30s-cached live spot via /v2/snapshot/locale/us/markets/stocks/tickers/{sym}."""
+        cache_key = f"stock-spot:{symbol}"
+        hit, cached = self.cache.get(cache_key)
+        if hit:
+            return cached if isinstance(cached, (int, float)) and math.isfinite(cached) and cached > 0.0 else None
+
+        try:
+            raw, _ = self.upstream.fetch_json(
+                f"/v2/snapshot/locale/us/markets/stocks/tickers/{symbol}"
+            )
+        except ProxyError as exc:
+            LOGGER.debug("Stock snapshot spot lookup failed for %s (%s)", symbol, exc.code)
+            if exc.code in {"symbol_not_found", "upstream_auth_failed"}:
+                self.cache.set(cache_key, None, TTL_STOCK_SPOT)
+            return None
+
+        spot = extract_stock_snapshot_price(raw)
+        if spot is not None and spot > 0.0:
+            self.cache.set(cache_key, spot, TTL_STOCK_SPOT)
+            return spot
+        return None
+
     def get_options_chain(
         self,
         symbol: str,
@@ -721,7 +815,15 @@ class ProxyAppState:
 
         def _fetch() -> dict[str, Any]:
             raw, host = self.upstream.fetch_json(f"/v3/snapshot/options/{symbol}", query=query)
-            return clean_options_chain_payload(symbol, raw, host)
+            fallback_spot = (
+                None if _payload_has_positive_underlying_price(raw) else self.get_stock_spot(symbol)
+            )
+            return clean_options_chain_payload(
+                symbol,
+                raw,
+                host,
+                fallback_underlying_price=fallback_spot,
+            )
 
         return self.cache.get_or_compute(cache_key, TTL_OPTIONS_CHAIN, _fetch)
 
@@ -1196,9 +1298,25 @@ def _first_param(params: dict[str, list[str]], key: str) -> str | None:
     return values[0]
 
 
+def resolve_listen_address(env: dict[str, str] | None = None) -> tuple[str, int]:
+    """Resolve bind host/port supporting OPTIONBRIEF_PROXY_* -> PROXY_* -> defaults."""
+    source = os.environ if env is None else env
+    host_candidate = (source.get("OPTIONBRIEF_PROXY_HOST") or "").strip()
+    if not host_candidate:
+        host_candidate = (source.get("PROXY_HOST") or "").strip()
+    host = host_candidate or DEFAULT_HOST
+
+    port_raw = (source.get("OPTIONBRIEF_PROXY_PORT") or "").strip()
+    if not port_raw:
+        port_raw = (source.get("PROXY_PORT") or "").strip()
+    port = _safe_int(port_raw, DEFAULT_PORT) if port_raw else DEFAULT_PORT
+    if port <= 0 or port > 65535:
+        port = DEFAULT_PORT
+    return host, port
+
+
 def run_server() -> int:
-    host = os.environ.get("PROXY_HOST", DEFAULT_HOST).strip() or DEFAULT_HOST
-    port = _safe_int(os.environ.get("PROXY_PORT"), DEFAULT_PORT)
+    host, port = resolve_listen_address()
     state = ProxyAppState()
     server = OptionBriefHTTPServer((host, port), state)
 
